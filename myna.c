@@ -25,6 +25,8 @@
  *     유형을 적은 변수·매개변수·반환값은 실행 중에 검사한다 (적지 않으면 예전과 같음)
  *   - fn 요약(글: string) -> {제목: string} by claude
  *     함수 본문 대신 Claude Code가 시그니처를 보고 결과를 만들어 준다
+ *   - by 뒤에는 에이전트 이름이 온다: by claude, by codex
+ *     codex(프롬프트, 유형, 옵션)으로 Codex CLI도 같은 방식으로 부를 수 있다
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -939,8 +941,9 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
     return "결과 유형은 문자열(\"number\" 등), 리스트([유형]), 맵({키: 유형})으로 적어야 합니다";
 }
 
-/* by claude 함수가 부르는 내장 함수 (아래에서 정의) */
+/* by 에이전트 함수가 부르는 내장 함수 (아래에서 정의) */
 static bool n_claude(int argc, Value *a, Value *out);
+static bool n_codex(int argc, Value *a, Value *out);
 static bool n_to_json(int argc, Value *a, Value *out);
 
 /* ============================================================
@@ -1831,12 +1834,19 @@ static void let_decl(void) {
     }
 }
 
-/* fn 이름(매개변수: 유형) -> 유형 by claude ["설명"] [{옵션}]
+/* fn 이름(매개변수: 유형) -> 유형 by 에이전트 ["설명"] [{옵션}]     (에이전트: claude, codex)
  * 본문 대신 다음을 실행하는 코드를 만든다:
- *   return claude(<시그니처와 설명> + to_json({매개변수: 값, ...}), <반환 유형>, <옵션>)  */
-static void by_claude(Token fname) {
-    consume(T_IDENT, "by 뒤에는 claude가 와야 합니다");
-    if (P.prev.len != 6 || memcmp(P.prev.start, "claude", 6) != 0) error("지금은 by claude만 쓸 수 있습니다");
+ *   return 에이전트(<시그니처와 설명> + to_json({매개변수: 값, ...}), <반환 유형>, <옵션>)  */
+static void by_agent(Token fname) {
+    static const struct { const char *name; NativeFn fn; } agents[] = {
+        {"claude", n_claude}, {"codex", n_codex},
+    };
+    consume(T_IDENT, "by 뒤에는 에이전트 이름이 와야 합니다 (claude, codex)");
+    NativeFn agent = NULL;
+    for (size_t i = 0; i < sizeof agents / sizeof agents[0]; i++)
+        if ((int)strlen(agents[i].name) == P.prev.len && memcmp(P.prev.start, agents[i].name, P.prev.len) == 0)
+            agent = agents[i].fn;
+    if (!agent) error("알 수 없는 에이전트입니다. by 뒤에는 claude나 codex를 쓸 수 있습니다");
 
     Buf b = {0};
     buf_str(&b, "다음 함수가 실제로 실행된 것처럼 그 반환값을 만들어 주세요. "
@@ -1853,7 +1863,7 @@ static void by_claude(Token fname) {
     if (C->ret_type.t != V_UNDEF) {
         buf_add(&b, " -> ", 4);
         type_to_str(&b, C->ret_type);
-        Buf sb = {0};                          /* Claude가 돌려줄 수 있는 유형인지 미리 확인 */
+        Buf sb = {0};                          /* 에이전트가 돌려줄 수 있는 유형인지 미리 확인 */
         const char *e = type_schema(&sb, C->ret_type, 0);
         free(sb.p);
         if (e) error(e);
@@ -1865,7 +1875,7 @@ static void by_claude(Token fname) {
     }
     buf_str(&b, "\n인자(JSON): ");
 
-    emit_const(NATIVE_V(n_claude));
+    emit_const(NATIVE_V(agent));
     emit_const(STR_V(str_new(b.p, b.len)));
     free(b.p);
     emit_const(NATIVE_V(n_to_json));
@@ -1922,9 +1932,9 @@ static void fn_decl(void) {
     }
 
     if (match(T_BY)) {
-        by_claude(name);
+        by_agent(name);
     } else {
-        consume(T_LBRACE, "함수 본문은 '{'로 시작해야 합니다 (또는 by claude)");
+        consume(T_LBRACE, "함수 본문은 '{'로 시작해야 합니다 (또는 by claude, by codex)");
         block();
     }
     Fn *f = compiler_end();
@@ -2889,6 +2899,159 @@ done:
     return ok;
 }
 
+/* ---------- Codex CLI 연동 ----------
+ * codex(프롬프트, [유형], [옵션])     유형 쓰는 법은 claude()와 같다
+ * 옵션:  model, system, dir, input, sandbox("read-only" | "workspace-write" | "danger-full-access")
+ *
+ * 내부에서는 codex exec --output-schema <파일> -o <파일> - 를 실행한다.
+ * 프롬프트는 표준 입력으로 넘기고, 마지막 답은 -o 로 지정한 임시 파일에서 읽는다.
+ * 실행 파일은 환경 변수 MYNA_CODEX로 바꿀 수 있다 (기본: codex). */
+static bool n_codex(int argc, Value *a, Value *out) {
+    if (argc < 1 || argc > 3) return nerr("codex(): codex(프롬프트, [유형], [옵션]) 형태로 써야 합니다");
+    if (a[0].t != V_STR) return nerr("codex(): 프롬프트는 문자열이어야 합니다");
+    Value spec = argc >= 2 ? a[1] : NIL_V;
+    bool text_mode = spec.t == V_NIL || (spec.t == V_STR && strcmp(spec.as.s->chars, "string") == 0);
+    Map *opt = NULL;
+    if (argc == 3) {
+        if (a[2].t != V_MAP) return nerr("codex(): 옵션은 맵이어야 합니다 (예: {model: \"gpt-5\"})");
+        opt = a[2].as.m;
+    }
+
+    bool ok = false;
+    Buf schema = {0}, prompt = {0}, so = {0}, se = {0}, ans = {0};
+    Args args = {0};
+    char *exe_abs = NULL;
+    const char *dir = NULL, *model = NULL, *sandbox = NULL, *system = NULL, *input = NULL;
+    int input_len = 0;
+    char schemapath[] = "/tmp/myna-schema-XXXXXX", outpath[] = "/tmp/myna-out-XXXXXX";
+    bool have_schema = false, have_out = false;
+
+    if (opt) {
+        for (int i = 0; i < opt->count; i++) {
+            Entry *en = &opt->entries[i];
+            if (en->key.t == V_UNDEF) continue;
+            if (en->key.t != V_STR) { nerr("codex(): 옵션 이름은 문자열이어야 합니다"); goto done; }
+            const char *k = en->key.as.s->chars;
+            Value v = en->val;
+            if (strcmp(k, "tools") == 0 || strcmp(k, "permission") == 0 || strcmp(k, "bare") == 0) {
+                nerr("codex(): 옵션 %s는 claude()에서만 쓸 수 있습니다. codex()에서는 sandbox로 권한을 정합니다", k);
+                goto done;
+            }
+            if (v.t != V_STR) { nerr("codex(): 옵션 %s는 문자열이어야 합니다", k); goto done; }
+            const char *sv = v.as.s->chars;
+            if (strcmp(k, "model") == 0)        model = sv;
+            else if (strcmp(k, "sandbox") == 0) sandbox = sv;
+            else if (strcmp(k, "system") == 0)  system = sv;
+            else if (strcmp(k, "dir") == 0)     dir = sv;
+            else if (strcmp(k, "input") == 0)   { input = sv; input_len = v.as.s->len; }
+            else {
+                nerr("codex(): 알 수 없는 옵션 '%s' (model, system, dir, input, sandbox)", k);
+                goto done;
+            }
+        }
+    }
+
+    /* 표준 입력으로 넘길 내용: [system] + 프롬프트 + [input] */
+    if (system) { buf_str(&prompt, system); buf_str(&prompt, "\n\n"); }
+    buf_add(&prompt, a[0].as.s->chars, a[0].as.s->len);
+    if (input) { buf_str(&prompt, "\n\n"); buf_add(&prompt, input, input_len); }
+
+    /* 결과 유형은 {"value": 유형} 객체로 감싼 JSON Schema 파일로 넘긴다 */
+    if (!text_mode) {
+        buf_str(&schema, "{\"type\":\"object\",\"properties\":{\"value\":");
+        const char *e = type_schema(&schema, spec, 0);
+        if (e) { nerr("codex(): %s", e); goto done; }
+        buf_str(&schema, "},\"required\":[\"value\"],\"additionalProperties\":false}");
+        int fd = mkstemp(schemapath);
+        if (fd < 0) { nerr("codex(): 임시 파일을 만들 수 없습니다"); goto done; }
+        have_schema = true;
+        for (int w = 0; w < schema.len;) {
+            ssize_t r = write(fd, schema.p + w, schema.len - w);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) { close(fd); nerr("codex(): 임시 파일에 쓸 수 없습니다"); goto done; }
+            w += (int)r;
+        }
+        close(fd);
+    }
+    int ofd = mkstemp(outpath);
+    if (ofd < 0) { nerr("codex(): 임시 파일을 만들 수 없습니다"); goto done; }
+    have_out = true;
+
+    const char *exe = getenv("MYNA_CODEX");
+    if (!exe || !*exe) exe = "codex";
+    if (strchr(exe, '/') && exe[0] != '/') {
+        exe_abs = realpath(exe, NULL);
+        if (exe_abs) exe = exe_abs;
+    }
+    args_add(&args, exe);
+    args_add(&args, "exec");
+    args_add(&args, "--skip-git-repo-check");
+    args_add(&args, "--ephemeral");
+    args_add(&args, "--color");
+    args_add(&args, "never");
+    if (model)   { args_add(&args, "--model"); args_add(&args, model); }
+    if (sandbox) { args_add(&args, "--sandbox"); args_add(&args, sandbox); }
+    if (!text_mode) { args_add(&args, "--output-schema"); args_add(&args, schemapath); }
+    args_add(&args, "--output-last-message");
+    args_add(&args, outpath);
+    args_add(&args, "-");                       /* 프롬프트는 표준 입력에서 읽는다 */
+
+    int status = 0;
+    const char *e = spawn_capture(args.v, dir, prompt.p ? prompt.p : "", prompt.len, &so, &se, &status);
+    if (e) { close(ofd); nerr("codex(): %s", e); goto done; }
+    read_all(ofd, &ans);
+    close(ofd);
+    while (ans.len && (ans.p[ans.len - 1] == '\n' || ans.p[ans.len - 1] == '\r')) ans.p[--ans.len] = '\0';
+    while (se.len && (se.p[se.len - 1] == '\n' || se.p[se.len - 1] == '\r')) se.p[--se.len] = '\0';
+
+    if (status == 127 || status == 126) {
+        nerr("codex(): %.300s — Codex CLI 설치 여부나 MYNA_CODEX 환경 변수를 확인하세요", se.len ? se.p : exe);
+        goto done;
+    }
+    if (status != 0) {
+        /* 오류 내용은 보통 표준 오류의 끝부분에 있다 */
+        const char *tail = se.len > 600 ? se.p + se.len - 600 : (se.len ? se.p : "알 수 없는 오류");
+        while (((unsigned char)*tail & 0xC0) == 0x80) tail++;      /* 한글 글자 중간에서 자르지 않게 */
+        nerr("codex(): Codex 오류 (종료 코드 %d): %s", status, tail);
+        goto done;
+    }
+    if (ans.len == 0) { nerr("codex(): 답이 비어 있습니다"); goto done; }
+
+    if (text_mode) {
+        *out = STR_V(str_new(ans.p, ans.len));
+    } else {
+        Value res, v;
+        const char *je;
+        if (!json_decode(ans.p, ans.len, &res, &je) || res.t != V_MAP || !map_get_cstr(res.as.m, "value", &v)) {
+            nerr("codex(): Codex가 지정한 형식으로 답하지 않았습니다. 받은 답: %.400s", ans.p);
+            goto done;
+        }
+        if (!type_matches(v, spec)) {
+            tmp_push(res);
+            Buf jb = {0};
+            buf_json(&jb, v, 0);
+            nerr("codex(): 받은 결과가 지정한 유형과 맞지 않습니다: %.400s", jb.p ? jb.p : "");
+            free(jb.p);
+            tmp_pop();
+            goto done;
+        }
+        *out = v;
+    }
+    ok = true;
+
+done:
+    if (have_schema) unlink(schemapath);
+    if (have_out) unlink(outpath);
+    free(schema.p);
+    free(prompt.p);
+    free(so.p);
+    free(se.p);
+    free(ans.p);
+    free(args.v);
+    free(exe_abs);
+    return ok;
+}
+
 static void define_native(const char *name, NativeFn f) {
     int g = global_slot(name, (int)strlen(name));   /* 배열이 커질 수 있으니 번호부터 받는다 */
     gvals[g] = NATIVE_V(f);
@@ -2923,6 +3086,7 @@ int main(int argc, char **argv) {
         {"values", n_values}, {"str", n_str}, {"num", n_num}, {"type", n_type},
         {"join", n_join}, {"split", n_split}, {"input", n_input},
         {"to_json", n_to_json}, {"from_json", n_from_json}, {"claude", n_claude},
+        {"codex", n_codex},
     };
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);
 
