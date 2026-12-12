@@ -27,6 +27,8 @@
  *     함수 본문 대신 Claude Code가 시그니처를 보고 결과를 만들어 준다
  *   - by 뒤에는 에이전트 이름이 온다: by claude, by codex
  *     codex(프롬프트, 유형, 옵션)으로 Codex CLI도 같은 방식으로 부를 수 있다
+ *   - by 블록(식): let 불만 = by claude(리뷰들) -> [string] { 공통 불만을 정리해줘 }
+ *     { } 안은 에이전트에게 보낼 글이고, 괄호 안에 적은 변수의 값이 함께 넘어간다
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -1087,6 +1089,69 @@ static TType keyword(const char *s, int n) {
     return T_IDENT;
 }
 
+/* by 블록의 프롬프트 원문 읽기. '{' 바로 뒤에서 시작해 짝이 맞는 '}'까지 읽는다.
+ * 안쪽의 { } 는 짝을 세어 그대로 두고, \{ 와 \} 는 짝을 세지 않는 글자로 넣는다.
+ * 닫는 '}'를 찾지 못하면 false */
+static bool lex_raw_block(Buf *out) {
+    int depth = 1;
+    for (;;) {
+        char c = peek();
+        if (c == '\0') return false;
+        if (c == '\\' && (L.cur[1] == '{' || L.cur[1] == '}')) {
+            buf_add(out, L.cur + 1, 1);
+            L.cur += 2;
+            continue;
+        }
+        if (c == '{') depth++;
+        else if (c == '}' && --depth == 0) { L.start = L.cur; adv(); return true; }
+        else if (c == '\n') L.line++;
+        buf_add(out, &c, 1);
+        adv();
+    }
+}
+
+/* 프롬프트 원문 다듬기: 앞뒤 빈 줄을 지우고, 줄들이 공통으로 가진 들여쓰기를 뺀다 */
+static void dedent(Buf *in, Buf *out) {
+    const char *p = in->p ? in->p : "", *end = p + in->len;
+    while (end > p && isspace((unsigned char)end[-1])) end--;
+    for (;;) {                                  /* 앞쪽의 빈 줄 건너뛰기 */
+        const char *q = p;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
+        if (q < end && *q == '\n') p = q + 1; else break;
+    }
+    /* '{' 와 같은 줄에서 시작한 첫 줄은 들여쓰기 계산에서 뺀다 */
+    bool inline_first = in->p && p == in->p;
+    if (inline_first) while (p < end && (*p == ' ' || *p == '\t')) p++;
+    int min = -1;
+    const char *line = p;
+    bool first = true;
+    while (line < end) {
+        const char *q = line;
+        while (q < end && (*q == ' ' || *q == '\t')) q++;
+        bool blank = q == end || *q == '\n' || *q == '\r';
+        if (!blank && !(first && inline_first) && (min < 0 || q - line < min)) min = (int)(q - line);
+        while (q < end && *q != '\n') q++;
+        line = q < end ? q + 1 : end;
+        first = false;
+    }
+    if (min < 0) min = 0;
+    line = p;
+    first = true;
+    while (line < end) {
+        const char *q = line, *eol;
+        if (!(first && inline_first))
+            for (int i = 0; i < min && q < end && (*q == ' ' || *q == '\t'); i++) q++;
+        eol = q;
+        while (eol < end && *eol != '\n') eol++;
+        const char *trim = eol;
+        while (trim > q && (trim[-1] == ' ' || trim[-1] == '\t' || trim[-1] == '\r')) trim--;
+        buf_add(out, q, (int)(trim - q));
+        if (eol < end) buf_add(out, "\n", 1);
+        line = eol < end ? eol + 1 : end;
+        first = false;
+    }
+}
+
 static Token lex(void) {
     skip_ws();
     L.start = L.cur;
@@ -1612,6 +1677,94 @@ static void map_lit(bool ca) {
     op16(OP_MAP, n);
 }
 
+/* by 뒤의 에이전트 이름을 읽어 그 에이전트를 부르는 내장 함수를 돌려준다 */
+static NativeFn parse_agent(void) {
+    static const struct { const char *name; NativeFn fn; } agents[] = {
+        {"claude", n_claude}, {"codex", n_codex},
+    };
+    consume(T_IDENT, "by 뒤에는 에이전트 이름이 와야 합니다 (claude, codex)");
+    for (size_t i = 0; i < sizeof agents / sizeof agents[0]; i++)
+        if ((int)strlen(agents[i].name) == P.prev.len && memcmp(P.prev.start, agents[i].name, P.prev.len) == 0)
+            return agents[i].fn;
+    error("알 수 없는 에이전트입니다. by 뒤에는 claude나 codex를 쓸 수 있습니다");
+    return n_claude;
+}
+
+/* by 블록(식):  by 에이전트 [(변수, ...)] [-> 유형] { 프롬프트 원문 } [with {옵션}]
+ * 다음을 실행하는 코드를 만든다:
+ *   에이전트(<원문> + to_json({변수: 값, ...}), <유형>, <옵션>)
+ * { } 안은 Myna 코드가 아니라 에이전트에게 보낼 글이다. 적은 변수만 값이 함께 넘어간다. */
+#define MAX_BLOCK_VARS 32
+static void by_block(bool ca) {
+    (void)ca;
+    NativeFn agent = parse_agent();
+
+    Token vars[MAX_BLOCK_VARS];
+    int nvars = 0;
+    if (match(T_LPAREN)) {
+        if (!check(T_RPAREN)) {
+            do {
+                consume(T_IDENT, "by 블록의 괄호 안에는 변수 이름만 쓸 수 있습니다");
+                if (nvars == MAX_BLOCK_VARS) { error("by 블록에 넘기는 변수가 너무 많습니다"); break; }
+                vars[nvars++] = P.prev;
+            } while (match(T_COMMA));
+        }
+        consume(T_RPAREN, "변수 목록 뒤에 ')'가 필요합니다");
+    }
+    Value ty = UNDEF_V;
+    if (match(T_ARROW)) {
+        ty = parse_type();
+        Buf sb = {0};                          /* 에이전트가 돌려줄 수 있는 유형인지 미리 확인 */
+        const char *e = type_schema(&sb, ty, 0);
+        free(sb.p);
+        if (e) error(e);
+    }
+    if (!check(T_LBRACE)) { error_cur("by 블록의 프롬프트는 '{'로 시작해야 합니다"); return; }
+
+    /* 지금 렉서는 '{' 바로 뒤에 있다. 여기서부터는 토큰이 아니라 원문으로 읽는다 */
+    Token open = P.cur;
+    Buf raw = {0}, text = {0};
+    if (!lex_raw_block(&raw)) {
+        free(raw.p);
+        error_at(&open, "by 블록을 닫는 '}'가 없습니다");
+        P.cur = make(T_EOF);
+        return;
+    }
+    Token close = make(T_RBRACE);
+    advance();                                  /* '}' 다음 토큰을 읽어 온다 */
+    P.prev = close;
+    dedent(&raw, &text);
+    free(raw.p);
+    if (text.len == 0) error_at(&open, "by 블록의 프롬프트가 비어 있습니다");
+
+    emit_const(NATIVE_V(agent));
+    if (nvars > 0) buf_str(&text, "\n\n변수(JSON): ");
+    emit_const(STR_V(str_new(text.p ? text.p : "", text.len)));
+    free(text.p);
+    if (nvars > 0) {
+        emit_const(NATIVE_V(n_to_json));
+        for (int i = 0; i < nvars; i++) {
+            emit_const(STR_V(str_new(vars[i].start, vars[i].len)));
+            int slot = resolve_local(&vars[i]);
+            if (slot >= 0) op8(OP_GET_LOCAL, slot);
+            else op16(OP_GET_GLOBAL, global_slot(vars[i].start, vars[i].len));
+        }
+        op16(OP_MAP, nvars);
+        op8(OP_CALL, 1);
+        op(OP_ADD);
+    }
+    if (ty.t != V_UNDEF) emit_const(ty); else op(OP_NIL);
+    int argc = 2;
+    /* 옵션: 닫는 '}'와 같은 줄의 with {…}. with는 예약어가 아니라 이 자리에서만 뜻을 가진다 */
+    if (check(T_IDENT) && P.cur.len == 4 && memcmp(P.cur.start, "with", 4) == 0 && P.cur.line == close.line) {
+        advance();
+        consume(T_LBRACE, "with 뒤에는 옵션 맵 {…}이 와야 합니다");
+        map_lit(false);
+        argc = 3;
+    }
+    op8(OP_CALL, argc);
+}
+
 static Rule rules[] = {
     [T_LPAREN]   = {grouping, call,   PR_CALL},
     [T_LBRACKET] = {list_lit, index_, PR_CALL},
@@ -1633,6 +1786,7 @@ static Rule rules[] = {
     [T_OR]       = {NULL,     or_,    PR_OR},
     [T_NOT]      = {unary,    NULL,   PR_NONE},
     [T_IDENT]    = {variable, NULL,   PR_NONE},
+    [T_BY]       = {by_block, NULL,   PR_NONE},
     [T_STRING]   = {string,   NULL,   PR_NONE},
     [T_NUMBER]   = {number,   NULL,   PR_NONE},
     [T_TRUE]     = {literal,  NULL,   PR_NONE},
@@ -1838,15 +1992,7 @@ static void let_decl(void) {
  * 본문 대신 다음을 실행하는 코드를 만든다:
  *   return 에이전트(<시그니처와 설명> + to_json({매개변수: 값, ...}), <반환 유형>, <옵션>)  */
 static void by_agent(Token fname) {
-    static const struct { const char *name; NativeFn fn; } agents[] = {
-        {"claude", n_claude}, {"codex", n_codex},
-    };
-    consume(T_IDENT, "by 뒤에는 에이전트 이름이 와야 합니다 (claude, codex)");
-    NativeFn agent = NULL;
-    for (size_t i = 0; i < sizeof agents / sizeof agents[0]; i++)
-        if ((int)strlen(agents[i].name) == P.prev.len && memcmp(P.prev.start, agents[i].name, P.prev.len) == 0)
-            agent = agents[i].fn;
-    if (!agent) error("알 수 없는 에이전트입니다. by 뒤에는 claude나 codex를 쓸 수 있습니다");
+    NativeFn agent = parse_agent();
 
     Buf b = {0};
     buf_str(&b, "다음 함수가 실제로 실행된 것처럼 그 반환값을 만들어 주세요. "
