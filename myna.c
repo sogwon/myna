@@ -515,20 +515,36 @@ static void buf_value(Buf *b, Value v, bool quote, int depth) {
 }
 
 /* ---------- 로그 파일 ----------
- * 실행하는 동안 화면에 오간 것을 로그 파일에도 남긴다. 한 줄의 꼴은 "[날짜 시각] [종류] 내용":
- *   [print]  print()가 출력한 줄
- *   [input]  input()의 안내 글과 입력받은 글 ("안내 글 → 입력")
- *   [error]  컴파일 오류와 실행 오류 (호출 경로 포함)
- *   [log]    log(값, ...)로 직접 남긴 줄
- *   [ask]    에이전트에 보낸 프롬프트 (100자까지, 넘으면 말줄임표)
- *   [answer] 에이전트가 돌려준 결과
- * 실행을 시작할 때마다 빈 줄, "스크립트파일명 yyyy-mm-dd hh:mm:ss", 빈 줄을 먼저 쓴다.
+ * 실행하는 동안 화면에 오간 것을 로그 파일에도 그대로 남긴다. 일시는 시작과 종료 줄에만 적는다:
+ *
+ *   (빈 줄)
+ *   스크립트파일명 시작 yyyy-mm-dd hh:mm:ss
+ *   (빈 줄)
+ *   print()가 출력한 줄, input()의 안내 글과 입력받은 글, 오류 메시지 — 화면에 나온 그대로
+ *   log(값, ...)로 남긴 줄 — 화면에는 없고 로그에만
+ *   [ask] 에이전트이름: 보낸 프롬프트 (100자까지, 넘으면 말줄임표)
+ *   [answer] 에이전트이름: 돌려받은 결과
+ *   (빈 줄)
+ *   스크립트파일명 종료 yyyy-mm-dd hh:mm:ss
+ *
  * 로그 파일은 --log 경로 로 정하고, 정하지 않으면 스크립트 이름의 .myn을 .log로 바꾼 파일이다.
  * 파일은 처음 쓸 때 열고, 실행할 때마다 뒤에 이어 쓴다. 열 수 없으면 한 번 알리고 기록을 끈다 */
 static char *log_path;
 static const char *log_script = "";             /* 실행 중인 스크립트 파일 이름 (폴더 제외) */
 static FILE *log_file;
 static bool log_off;
+static void log_stamp(const char *what, const char *before, const char *after) {
+    char stamp[32];
+    time_t now = time(NULL);
+    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    fprintf(log_file, "%s%s %s %s\n%s", before, log_script, what, stamp, after);
+}
+static void log_close(void) {                   /* 프로그램이 끝날 때 (정상 종료든 오류든) 종료 줄을 쓴다 */
+    if (!log_file) return;
+    log_stamp("종료", "\n", "");
+    fclose(log_file);
+    log_file = NULL;
+}
 static bool log_open(void) {
     if (log_file) return true;
     if (log_off || !log_path) return false;
@@ -538,25 +554,17 @@ static bool log_open(void) {
         fprintf(stderr, "로그 파일 '%s'을(를) 열 수 없어 기록하지 않습니다: %s\n", log_path, strerror(errno));
         return false;
     }
-    /* 실행마다 머리줄을 넣어 구분한다: 빈 줄, "스크립트파일명 yyyy-mm-dd hh:mm:ss", 빈 줄 */
-    char stamp[32];
-    time_t now = time(NULL);
-    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    fprintf(log_file, "\n%s %s\n\n", log_script, stamp);
+    log_stamp("시작", "\n", "\n");
+    atexit(log_close);
     return true;
 }
-/* flush: 바로 파일에 쓴다 (오류, 입력, log()). print는 속도 때문에 모아서 쓴다 */
+/* 글 한 덩이와 줄바꿈을 로그에 쓴다. tag가 있으면 "[tag] "를 앞에 붙인다 (화면에 없는 줄의 표시).
+ * flush: 바로 파일에 쓴다 (오류, 입력, log(), 에이전트). print는 속도 때문에 모아서 쓴다 */
 static void log_line(const char *tag, const char *text, int len, bool flush) {
     if (!log_open()) return;
-    static char stamp[32];
-    static time_t stamp_at = (time_t)-1;
-    time_t now = time(NULL);
-    if (now != stamp_at) {                          /* 같은 초 안에서는 시각 글자를 다시 만들지 않는다 */
-        stamp_at = now;
-        strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    }
-    while (len > 0 && text[len - 1] == '\n') len--;
-    fprintf(log_file, "[%s] [%s] %.*s\n", stamp, tag, len, text);
+    if (tag) fprintf(log_file, "[%s] ", tag);
+    if (len > 0) fwrite(text, 1, len, log_file);
+    fputc('\n', log_file);
     if (flush) fflush(log_file);
 }
 
@@ -1389,7 +1397,7 @@ static void error_at(Token *t, const char *msg) {
     int n = snprintf(line, sizeof line, "[%d번째 줄] 오류%s: %s", t->line, where, msg);
     if (n >= (int)sizeof line) n = (int)sizeof line - 1;
     fprintf(stderr, "%s\n", line);
-    log_line("error", line, n, true);
+    log_line(NULL, line, n, true);
 }
 static void error(const char *m) { error_at(&P.prev, m); }
 static void error_cur(const char *m) { error_at(&P.cur, m); }
@@ -2676,7 +2684,7 @@ static void runtime_error(const char *fmt, ...) {
     }
     fflush(stdout);                                 /* 오류보다 먼저 나온 출력이 앞에 보이게 */
     fwrite(b.p, 1, b.len, stderr);
-    log_line("error", b.p, b.len, true);
+    log_line(NULL, b.p, b.len - 1, true);       /* 끝의 줄바꿈은 log_line이 붙인다 */
     free(b.p);
 }
 
@@ -3112,7 +3120,7 @@ static bool run(Fn *script) {
         }
         if (line.len) fwrite(line.p, 1, line.len, stdout);
         putchar('\n');
-        log_line("print", line.p ? line.p : "", line.len, false);
+        log_line(NULL, line.p, line.len, false);
         free(line.p);
         sp -= n;
         PUSH(NIL_V);                            /* print(...)는 식이므로 결과 값 nil을 남긴다 */
@@ -3489,12 +3497,11 @@ static bool n_input(int argc, Value *a, Value *out) {
         buf_add(&b, &ch, 1);
     }
     if (b.len && b.p[b.len - 1] == '\r') b.len--;
-    {                                               /* 로그: "안내 글 → 입력받은 글" */
+    {                                               /* 로그: 화면처럼 안내 글 바로 뒤에 입력받은 글 */
         Buf l = {0};
-        if (argc == 1) { buf_value(&l, a[0], false, 0); buf_str(&l, " "); }
-        buf_str(&l, "→ ");
+        if (argc == 1) buf_value(&l, a[0], false, 0);
         buf_add(&l, b.p ? b.p : "", b.len);
-        log_line("input", l.p, l.len, true);
+        log_line(NULL, l.p, l.len, true);
         free(l.p);
     }
     *out = STR_V(str_new(b.p ? b.p : "", b.len));
@@ -3520,7 +3527,7 @@ static bool n_args(int argc, Value *a, Value *out) {
     return true;
 }
 
-/* log(값, ...): 로그 파일에 "[날짜 시각] [log] 값 값 ..." 한 줄을 남긴다. 화면에는 나오지 않는다 */
+/* log(값, ...): 로그 파일에 "값 값 ..." 한 줄을 남긴다. 화면에는 나오지 않는다 */
 static bool n_log(int argc, Value *a, Value *out) {
     if (!log_open()) return nerr("log(): 로그 파일 '%s'을(를) 열 수 없습니다", log_path ? log_path : "");
     Buf b = {0};
@@ -3528,7 +3535,7 @@ static bool n_log(int argc, Value *a, Value *out) {
         if (i) buf_add(&b, " ", 1);
         buf_value(&b, a[i], false, 0);
     }
-    log_line("log", b.p ? b.p : "", b.len, true);
+    log_line(NULL, b.p, b.len, true);
     free(b.p);
     *out = NIL_V;
     return true;
