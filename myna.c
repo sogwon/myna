@@ -3119,7 +3119,7 @@ static bool n_len(int argc, Value *a, Value *out) {
  *   m.sort_by_value()   값으로 정렬 (리스트에서는 sort()와 같다)
  *   xs.shift()          앞에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil). 리스트만
  *   xs.pop()            뒤에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil). 리스트만
- * shift, pop을 뺀 나머지는 바꾼 리스트/맵을 돌려주므로 이어 쓸 수 있다: m.push({a: 1}).remove("b")
+ * shift, pop을 뺀 나머지는 바꾼 리스트/맵을 돌려주므로 이어 쓸 수 있다: m.push({"a": 1}).remove("b")
  * 인자 개수는 컴파일할 때 검사한다. a[0]이 점 앞의 대상이다 */
 static bool n_push(int argc, Value *a, Value *out) {
     (void)argc;
