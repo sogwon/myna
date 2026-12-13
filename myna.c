@@ -1248,8 +1248,13 @@ static void consume_name(const char *m) {
     if (check(T_TYPE)) error_cur("유형 이름(int, number, string, bool, any, list, map)은 예약어라서 이름으로 쓸 수 없습니다");
     else consume(T_IDENT, m);
 }
-/* 맵의 키나 '.' 뒤의 필드 이름. 여기서는 유형 이름도 그냥 글자로 받는다 (예: 결과.list, {string: 1}) */
-static bool match_key(void) { return match(T_IDENT) || match(T_TYPE); }
+/* 맵의 키나 '.' 뒤의 필드 이름 자리에 유형 이름이 왔으면 오류를 내고 true.
+ * 예약어는 이 자리에서도 이름으로 쓸 수 없다. 그런 키는 따옴표로 적는다 */
+static bool reserved_key(void) {
+    if (!check(T_TYPE)) return false;
+    error_cur("유형 이름은 예약어라서 키 이름으로 그대로 쓸 수 없습니다. {\"list\": 값}, m[\"list\"]처럼 따옴표로 적으세요");
+    return true;
+}
 
 static Chunk *chunk(void) { return &C->fn->chunk; }
 static void emit(uint8_t b) { chunk_write(chunk(), b, P.prev.line); }
@@ -1380,7 +1385,8 @@ static Value parse_type(void) {
         Map *m = map_new();
         while (!check(T_RBRACE) && !check(T_EOF)) {
             Str *k;
-            if (match_key()) k = str_new(P.prev.start, P.prev.len);
+            if (reserved_key()) break;
+            if (match(T_IDENT)) k = str_new(P.prev.start, P.prev.len);
             else if (match(T_STRING)) k = str_new(P.prev.start + 1, P.prev.len - 2);
             else { error_cur("맵 유형의 키 이름이 필요합니다"); break; }
             consume(T_COLON, "맵 유형의 키 뒤에 ':'가 필요합니다");
@@ -1641,7 +1647,8 @@ static void index_(bool can_assign) {
 
 /* m.이름 은 m["이름"] 과 같다 */
 static void dot(bool can_assign) {
-    if (!match_key()) error_cur("'.' 뒤에 이름이 필요합니다");
+    if (reserved_key()) return;
+    consume(T_IDENT, "'.' 뒤에 이름이 필요합니다");
     emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
     finish_index(can_assign);
 }
@@ -1664,7 +1671,8 @@ static void map_lit(bool ca) {
     (void)ca;
     int n = 0;
     while (!check(T_RBRACE) && !check(T_EOF)) {
-        if (match_key()) {
+        if (reserved_key()) break;
+        if (match(T_IDENT)) {
             emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
         } else {
             expression();

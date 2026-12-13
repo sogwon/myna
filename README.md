@@ -102,7 +102,7 @@ fn 요약(글: string) -> {제목: string, 핵심: [string]} {
 - `agent`, `ask`, `let`, `free`, `fn`, `if/else`, `while`, `for x in 범위/리스트/맵/문자열`, `break`, `continue`
 - 리스트 `[1, 2]`, 맵 `{이름: "값"}`, 클로저 없는 일급 함수
 - 선택적 유형 표기: `int number string bool any list map fn`, `[T]`, `{키: T}`, `"a"|"b"`, `T?`. 적은 곳만 실행 중에 검사합니다.
-- 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다. 맵의 키와 `.` 뒤의 필드 이름으로는 쓸 수 있습니다(`{list: [1]}`, `결과.list`).
+- 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다. 맵의 키나 `.` 뒤의 필드 이름으로도 그대로 쓸 수 없으며, 그런 키는 `{"list": [1]}`, `결과["list"]`처럼 따옴표로 적습니다.
 - 내장 함수: `print len push pop remove keys values str num type join split input to_json from_json gc` 등
 
 ## 변수 해제
