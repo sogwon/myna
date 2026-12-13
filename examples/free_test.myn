@@ -1,46 +1,46 @@
-# free: 변수를 명시적으로 해제하기
+# free: releasing variables explicitly
 #   ./myna examples/free_test.myn
 
-# ---- 전역 변수 ----
-let 로그 = []
-for i in 0..50000 { 로그.push("줄 " + i) }
-let 개수 = len(로그)
-free 로그                       # 여기서부터 '로그'는 없는 변수
-print(개수, gc() > 100000)        # 값을 가리키는 곳이 없으므로 gc()가 메모리를 돌려준다
+# ---- Global variables ----
+let lines = []
+for i in 0..50000 { lines.push("line " + i) }
+let count = len(lines)
+free lines                      # from here on, 'lines' is no longer a variable
+print(count, gc() > 100000)     # nothing refers to the value, so gc() gives the memory back
 
-let 로그 = "새로 선언하면 다시 쓸 수 있다"
-print(로그)
+let lines = "declare it again and it can be used again"
+print(lines)
 
-# 같은 값을 다른 변수가 가리키고 있으면 값은 살아 있다
+# if another variable refers to the same value, the value stays alive
 let a = [1, 2, 3]
 let b = a
 free a
 print(b)
 
-# 여러 개를 한 번에
+# several at once
 let x = 1
 let y = 2
 free x, y
 
-# ---- 지역 변수 ----
-fn 요약(글들: [string]) -> int {
-  let 합친것 = string(글들, " ")
-  let 길이 = len(합친것)
-  free 합친것, 글들              # 매개변수도 해제할 수 있다
-  return 길이
+# ---- Local variables ----
+fn total_length(texts: [string]) -> int {
+  let joined = string(texts, " ")
+  let length = len(joined)
+  free joined, texts            # parameters can be freed too
+  return length
 }
-print(요약(["가나", "다라"]))
+print(total_length(["ab", "cd"]))
 
-# 반복문 안에서 선언한 변수는 그 블록 안에서 해제
+# a variable declared inside a loop is freed inside that block
 for i in 0..3 {
-  let 임시 = [i, i * 2]
-  print(임시)
-  free 임시
+  let temp = [i, i * 2]
+  print(temp)
+  free temp
 }
 
-# 함수 안에서 전역 변수 해제
-let 캐시 = {"키": "값"}
-fn 비우기() { free 캐시 }
-비우기()
-let 캐시 = {}
-print(len(캐시))
+# freeing a global variable from inside a function
+let cache = {"key": "value"}
+fn clear_cache() { free cache }
+clear_cache()
+let cache = {}
+print(len(cache))

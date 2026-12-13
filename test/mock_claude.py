@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Claude Code(claude -p --output-format json)의 출력 형식을 흉내 내는 테스트용 모의 프로그램
+# A mock program for tests that imitates the output format of Claude Code (claude -p --output-format json)
 import json, os, sys
 
 argv = sys.argv[1:]
@@ -17,12 +17,12 @@ while i < len(argv):
     opts[a] = True; i += 1
 
 if "--json-schema" in opts:
-    schema = json.loads(opts["--json-schema"])   # 실제 claude처럼 JSON인지 검사
+    schema = json.loads(opts["--json-schema"])   # check that it is JSON, as the real claude does
 
 def gen(s):
     if "enum" in s: return s["enum"][0]
     t = s.get("type")
-    if t == "string": return "예시"
+    if t == "string": return "example"
     if t == "number": return 3.5
     if t == "integer": return 7
     if t == "boolean": return True
@@ -32,21 +32,21 @@ def gen(s):
 
 out = {"type": "result", "subtype": "success", "is_error": False, "session_id": "mock"}
 if prompt == "ERROR":
-    out.update(is_error=True, result="모의 오류: 인증이 필요합니다")
+    out.update(is_error=True, result="mock error: authentication required")
 elif prompt == "CRASH":
-    print("이건 JSON이 아님"); sys.exit(1)
+    print("this is not JSON"); sys.exit(1)
 elif prompt == "ARGS":
     out["result"] = json.dumps(argv, ensure_ascii=False)
 elif prompt == "PWD":
     out["result"] = os.getcwd()
 elif prompt == "BADFORMAT":
-    out["result"] = "형식을 지키지 않은 답"
+    out["result"] = "an answer that ignores the format"
 elif prompt == "WRONGTYPE":
-    out["result"] = ""; out["structured_output"] = {"value": "엉뚱한 값"}
+    out["result"] = ""; out["structured_output"] = {"value": "wrong value"}
 elif schema is not None:
     out["result"] = ""
     out["structured_output"] = gen(schema)
     out["schema_seen"] = schema
 else:
-    out["result"] = "모의 답: " + prompt
+    out["result"] = "mock answer: " + prompt
 print(json.dumps(out, ensure_ascii=False))

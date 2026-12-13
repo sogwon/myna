@@ -1,71 +1,71 @@
-# Myna 샘플: 성적표 만들기
-# 실행:  ./myna examples/sample.myn 1학기
-# 실제 에이전트를 쓰려면 아래 선언을  agent claude  로 바꾸세요 (지금은 시험용 가짜 에이전트)
-agent 도우미 = claude {cmd: "test/mock_claude.py"}
+# Myna sample: building a report card
+# Run:  ./myna examples/sample.myn term1
+# To use a real agent, change the declaration below to  agent claude  (for now it is a fake agent for testing)
+agent helper = claude {cmd: "test/mock_claude.py"}
 
-# ---- 1. 실행 인자와 변수 ----
-let 인자 = args()                          # 스크립트 이름 뒤에 적은 것들
-let 학기: string = "이름 없는 학기"
-if len(인자) > 0 { 학기 = 인자[0] }
-print("== ${학기} 성적표 ==")
-log("시작", 학기)                           # examples/sample.log에 한 줄 기록
+# ---- 1. Launch arguments and variables ----
+let argv = args()                          # whatever was written after the script name
+let term: string = "unnamed term"
+if len(argv) > 0 { term = argv[0] }
+print("== ${term} report card ==")
+log("start", term)                         # writes one line to examples/sample.log
 
-# ---- 2. 맵과 리스트 만들기 ----
-let 성적 = {"민지": [90, 85], "가람": [70, 95], "하늘": [60, 65]}
-let 새학생 = "보라"
-성적[새학생] = [100, 80]                    # 따옴표 없는 이름은 변수
-성적["가람"].push(88)                       # 리스트 뒤에 더하기
-성적.push({"다온": [75, 75], "하늘": [70, 72]})   # 맵 합치기. 같은 키는 뒤의 값
-성적.remove("다온")                         # 키로 빼기
+# ---- 2. Building maps and lists ----
+let scores = {"Minji": [90, 85], "Garam": [70, 95], "Haneul": [60, 65]}
+let new_student = "Bora"
+scores[new_student] = [100, 80]            # an unquoted name is a variable
+scores["Garam"].push(88)                   # append to a list
+scores.push({"Daon": [75, 75], "Haneul": [70, 72]})   # merge maps. For the same key, the later value wins
+scores.remove("Daon")                      # remove by key
 
-# ---- 3. 함수와 유형 ----
-fn 평균(점수들: [number]) -> number {
-  let 합 = 0
-  for 점수 in 점수들 { 합 += 점수 }
-  return 합 / len(점수들)
+# ---- 3. Functions and types ----
+fn average(points: [number]) -> number {
+  let sum = 0
+  for p in points { sum += p }
+  return sum / len(points)
 }
 
-fn 등급(점: number) -> ["우수", "보통", "노력"] {
-  if 점 >= 85 { return "우수" } else if 점 >= 75 { return "보통" }
-  return "노력"
+fn grade(p: number) -> ["excellent", "average", "needs work"] {
+  if p >= 85 { return "excellent" } else if p >= 75 { return "average" }
+  return "needs work"
 }
 
-# ---- 4. 반복, 정렬, 문자열에 값 넣기 ----
-let 평균표 = {}
-for 이름 in 성적 { 평균표[이름] = 평균(성적[이름]) }
-평균표.sort_by_value()                      # 값으로 정렬 (낮은 점수부터)
+# ---- 4. Loops, sorting, and inserting values into strings ----
+let averages = {}
+for name in scores { averages[name] = average(scores[name]) }
+averages.sort_by_value()                   # sort by value (lowest score first)
 
-let 우수자 = []
-for 이름 in 평균표 {
-  let 점 = 평균표[이름]
-  print("${이름}: ${int(점)}점 (${등급(점)}) 시험 ${len(성적[이름])}번")
-  if 등급(점) == "우수" { 우수자.push(이름) }
+let top = []
+for name in averages {
+  let p = averages[name]
+  print("${name}: ${int(p)} points (${grade(p)}), ${len(scores[name])} exams")
+  if grade(p) == "excellent" { top.push(name) }
 }
-print("우수: ${string(우수자.sort(), ", ")}")
-print("없는 학생:", 평균표["누구"], " 첫 번째:", list(평균표)[0])
+print("excellent: ${string(top.sort(), ", ")}")
+print("missing student:", averages["nobody"], " first:", list(averages)[0])
 
-# ---- 5. 리스트를 줄처럼 쓰기 ----
-let 대기 = list(평균표)                     # 맵의 키들
-while len(대기) > 0 {
-  let 이름 = 대기.shift()                   # 앞에서 빼기. 비면 nil
-  if 평균표[이름] < 75 { print("${이름} 학생은 보충 수업 대상") }
+# ---- 5. Using a list as a queue ----
+let waiting = list(averages)               # the keys of the map
+while len(waiting) > 0 {
+  let name = waiting.shift()               # take from the front. nil when empty
+  if averages[name] < 75 { print("${name} needs extra lessons") }
 }
 
-# ---- 6. 에이전트에게 묻기 ----
-let 한마디 = ask(도우미) /*
-  다음 성적표를 보고 한 줄로 격려해줘.
-  ${평균표}
+# ---- 6. Asking an agent ----
+let cheer = ask(helper) /*
+  Look at the following report card and give one line of encouragement.
+  ${averages}
 */
-print(한마디)
+print(cheer)
 
-let 목표 = ask() -> int /* ${학기} 다음 학기 반 평균 목표 점수를 정수로 정해줘 */
-print("다음 목표: ${목표 + 0}점")
+let goal = ask() -> int /* Pick a class average goal for the term after ${term}, as an integer */
+print("next goal: ${goal + 0} points")
 
-let 과목들 = ask() -> [string] /* 보충이 필요한 과목 이름들 */
-for 과목 in 과목들 { print("- ${과목}") }
+let subjects = ask() -> [string] /* Names of the subjects that need extra work */
+for subject in subjects { print("- ${subject}") }
 
-# ---- 7. 마무리 ----
-free 성적, 대기                             # 다 쓴 변수 해제
+# ---- 7. Wrapping up ----
+free scores, waiting                       # release variables that are no longer needed
 sleep(0.2)
-log("끝", 평균표)
-print("끝")
+log("end", averages)
+print("done")

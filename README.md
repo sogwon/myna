@@ -54,17 +54,17 @@ Everything that passes across the screen during a run is also written to the log
 ```
 # report_card.myn
 
-(2026-01-02 03:04:05 시작)
+(2026-01-02 03:04:05 start)
 
 == Term 1 report card ==
 Name: Minji
 start Minji
 [ask] helper: Look at the following report card and give one line of encouragement. …
 [answer] helper: Everyone did well!
-실행 오류: ...
-  [12번째 줄] <스크립트>
+Runtime error: ...
+  [line 12] <script>
 
-(2026-01-02 03:04:12 종료)
+(2026-01-02 03:04:12 end)
 ```
 
 | What is recorded | How it appears in the log |
@@ -76,7 +76,7 @@ start Minji
 | Prompt sent to an agent | `[ask] agent-name: prompt` — only the first 100 characters, followed by `…` if longer (newlines become spaces) |
 | Result returned by an agent | `[answer] agent-name: result` (in full) |
 
-- Each run starts with `# script-file-name` and `(yyyy-mm-dd hh:mm:ss 시작)` and ends with `(yyyy-mm-dd hh:mm:ss 종료)`, with blank lines in between (`시작` is "start", `종료` is "end"). The end line is written even when the run ends with an error.
+- Each run starts with `# script-file-name` and `(yyyy-mm-dd hh:mm:ss start)` and ends with `(yyyy-mm-dd hh:mm:ss end)`, with blank lines in between. The end line is written even when the run ends with an error.
 - You set the log file with `--log path` at launch. If you do not, it is the script name with `.myn` replaced by `.log` (`a.myn` → `a.log`).
 - The file is not cleared on each run; new output is appended to the end.
 - If the log file cannot be opened, Myna reports it once and keeps running without logging (calling `log()` directly is then a runtime error).

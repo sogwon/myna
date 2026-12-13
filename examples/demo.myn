@@ -1,15 +1,15 @@
-# Myna 예제 — 세미콜론 없음, 블록은 { }, 주석은 #
+# Myna example — no semicolons, blocks use { }, comments start with #
 
 fn fib(n) {
   if n < 2 { return n }
   return fib(n - 1) + fib(n - 2)
 }
 
-let 시작 = clock()
+let started = clock()
 print("fib(30) =", fib(30))
-print("걸린 시간:", clock() - 시작, "초")
+print("elapsed:", clock() - started, "s")
 
-# for 범위 반복 (끝은 포함하지 않음)
+# for over a range (the end is not included)
 fn sum_to(n) {
   let total = 0
   for i in 1..n + 1 {
@@ -17,22 +17,22 @@ fn sum_to(n) {
   }
   return total
 }
-print("1부터 100까지 합:", sum_to(100))
+print("sum of 1 to 100:", sum_to(100))
 
 # while, if / else if / else, and / or / not
 let i = 0
 while i < 5 {
   if i % 2 == 0 and i != 4 {
-    print("짝수:", i)
+    print("even:", i)
   } else if i == 4 {
-    print("마지막:", i)
+    print("last:", i)
   } else {
-    print("홀수:", i)
+    print("odd:", i)
   }
   i = i + 1
 }
 
-# 소수 찾기
+# finding primes
 fn is_prime(n) {
   if n < 2 { return false }
   for d in 2..floor(sqrt(n)) + 1 {
@@ -44,9 +44,9 @@ let count = 0
 for n in 0..10000 {
   if is_prime(n) { count = count + 1 }
 }
-print("10000 미만 소수 개수:", count)
+print("primes below 10000:", count)
 
-# 문자열 이어붙이기 (숫자도 자동 변환)
-let 이름 = "Myna"
-print("안녕, " + 이름 + "! 버전 " + 0.1)
+# string concatenation (numbers are converted automatically)
+let name = "Myna"
+print("Hello, " + name + "! Version " + 0.1)
 print(not false, nil == nil, 3 / 2)
