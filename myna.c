@@ -32,10 +32,10 @@
  *       let n = ask(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
  *   - free 이름: 변수를 명시적으로 해제한다 (값은 다음 GC 때 회수)
  *   - 호출은 반드시 괄호를 붙인다: print(값, ...), ask(), ask(이름)
- *   - 대괄호 안에는 이름, 숫자, ${식}만 적는다: m[이름], xs[0], m[${변수}], xs[${i + 1}]
- *     (m.이름과 m["이름"] 표기는 없앰)
+ *   - 대괄호 안과 맵의 키는 일반 식이다: m["이름"], m[변수], xs[i + 1], {"이름": 값, 변수: 값}
+ *     (m.이름 표기는 없앰. 키 자리의 ${ }도 없앰)
  *   - 문자열 안의 ${식}은 그 자리에 식의 값을 넣는다: "합: ${x}"
- *   - 맵의 키는 따옴표 없이 적는다: {이름: 값}. 변수의 값을 키로 쓰려면 {${변수}: 값}
+ *     (유형 표기의 키는 이름 그대로 적는다: {이름: string})
  *   - 유형 이름을 함수처럼 부르면 값을 그 유형으로 바꾼다: string(x), number(x), int(x), bool(x), list(x), map(x)
  *     (str, num, join은 없앰. join(xs, 구분자)는 string(xs, 구분자))
  *
@@ -1173,7 +1173,7 @@ typedef enum {
     T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ,
     T_EQ, T_EQEQ, T_BANGEQ, T_LT, T_LE, T_GT, T_GE,
     T_IDENT, T_STRING, T_NUMBER,
-    T_INTERP,               /* ${  (맵의 키 자리에서 식을 연다) */
+    T_INTERP,               /* ${  (문자열 밖에서는 쓰지 않는다. 안내 오류용) */
     T_TYPE,                 /* 유형 이름: int number string bool any list map */
     T_AGENT, T_AND, T_ASK, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_FREE, T_IF, T_IN, T_LET,
     T_NIL, T_NOT, T_OR, T_PRINT, T_RETURN, T_TRUE, T_WHILE,
@@ -1371,14 +1371,10 @@ static void consume_name(const char *m) {
     else consume(T_IDENT, m);
 }
 static char *unescape(Token t, int *len);
-/* 맵의 키 자리에 쓸 수 없는 것이 왔으면 오류를 내고 true.
- * 키는 따옴표 없이 이름으로 적고({이름: 값}), 변수의 값이나 이름으로 적을 수 없는 키는 ${식}으로 적는다 */
+/* 맵 유형 표기({이름: 유형})의 키 자리에 예약어가 왔으면 오류를 내고 true */
 static bool bad_key(void) {
-    if (check(T_STRING)) {
-        error_cur("맵의 키에는 따옴표를 쓰지 않습니다. {이름: 값}, m[이름]으로 적고, 변수의 값을 키로 쓰려면 ${변수}로 적으세요");
-        return true;
-    }
-    if (!check(T_IDENT) && !check(T_NUMBER) && is_reserved_word(P.cur.start, P.cur.len)) {
+    if (!check(T_IDENT) && !check(T_NUMBER) && !check(T_STRING) && !check(T_INTERP) &&
+        is_reserved_word(P.cur.start, P.cur.len)) {
         error_cur("예약어는 맵의 키로 쓸 수 없습니다. 다른 이름을 쓰세요");
         return true;
     }
@@ -1535,16 +1531,14 @@ static Value parse_type(void) {
             Str *k;
             if (bad_key()) break;
             if (match(T_IDENT)) k = str_new(P.prev.start, P.prev.len);
-            else if (match(T_INTERP)) {                      /* ${"글자"}: 이름으로 적을 수 없는 키 */
-                consume(T_STRING, "유형 표기의 ${ } 안에는 문자열 하나만 쓸 수 있습니다 (예: ${\"기말 점수\"})");
-                if (P.panic) break;
+            else if (match(T_STRING)) {                      /* "글자": 이름으로 적을 수 없는 키 */
                 no_interp();
                 int kl;
                 char *kb = unescape(P.prev, &kl);
                 k = str_new(kb, kl);
                 free(kb);
-                consume(T_RBRACE, "${ }는 '}'로 닫아야 합니다");
             }
+            else if (check(T_INTERP)) { error_cur("유형 표기의 키에는 ${ }를 쓰지 않습니다. 이름이나 \"글자\"로 적으세요"); break; }
             else { error_cur("맵 유형의 키 이름이 필요합니다"); break; }
             if (reserved_key_value(STR_V(k))) { error("예약어는 맵의 키로 쓸 수 없습니다"); break; }
             consume(T_COLON, "맵 유형의 키 뒤에 ':'가 필요합니다");
@@ -1830,38 +1824,21 @@ static void finish_index(bool can_assign) {
 }
 
 /* 키 하나를 읽어 스택에 올리는 코드를 만든다. 맵을 만들 때({키: 값})와 대괄호 안(m[키], xs[0])에서 같이 쓴다.
- *   이름      그 글자가 키             m[이름]
- *   숫자      그 숫자가 키(인덱스)      xs[0], xs[-1]
- *   ${식}     식의 값이 키             m[${변수}], xs[${i + 1}]
- * 따옴표를 붙인 키와 예약어는 쓸 수 없다. 읽지 못했으면 false */
+ * 키는 일반 식이다: m["이름"], m[변수], xs[i + 1], {"이름": 값}, {변수: 값}.
+ * 따옴표 없는 이름은 변수로 읽는다. 읽지 못했으면 false */
 static bool key_expr(void) {
-    if (bad_key()) return false;
-    if (match(T_IDENT)) {
-        emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
-    } else if (match(T_INTERP)) {
-        expression();
-        consume(T_RBRACE, "${식}은 '}'로 닫아야 합니다");
-    } else if (check(T_NUMBER) || check(T_MINUS)) {
-        bool neg = match(T_MINUS);
-        consume(T_NUMBER, "'-' 뒤에는 숫자가 와야 합니다. 식의 값을 쓰려면 ${식}으로 적으세요");
-        if (P.panic) return false;
-        char buf[64];
-        int n = P.prev.len < 63 ? P.prev.len : 63;
-        memcpy(buf, P.prev.start, n);
-        buf[n] = '\0';
-        double v = strtod(buf, NULL);
-        emit_const(NUM_V(neg ? -v : v));
-    } else {
-        error_cur("키는 이름(m[이름]), 숫자(xs[0]), ${식}(m[${변수}], xs[${i + 1}]) 중 하나로 적습니다");
+    if (check(T_INTERP)) {
+        error_cur("키 자리에는 ${ }를 쓰지 않습니다. 식을 그대로 적으세요: m[변수], xs[i + 1], {변수: 값}");
         return false;
     }
-    return true;
+    expression();
+    return !P.panic;
 }
 
 static void index_(bool can_assign) {
     if (!key_expr()) return;
     if (!check(T_RBRACKET)) {
-        error_cur("대괄호 안에는 키 하나만 적습니다. 식의 값을 쓰려면 [${식}]으로 적으세요");
+        error_cur("대괄호 안에는 식 하나만 적습니다: m[\"이름\"], xs[i]");
         return;
     }
     advance();
@@ -1869,7 +1846,7 @@ static void index_(bool can_assign) {
 }
 
 /* m.이름 은 m["이름"] 과 같다 */
-/* m.이름 표기는 없다. 맵의 값은 m[이름]이나 m[${키변수}]로만 읽고 쓴다 */
+/* m.이름 표기는 없다. 맵의 값은 m["이름"]이나 m[키변수]로만 읽고 쓴다 */
 /* 리스트와 맵의 메서드. 대상.이름(인자) 형태로만 부른다 */
 static const struct { const char *name; NativeFn fn; int min, max; } methods[] = {
     {"shift", n_shift, 0, 0}, {"pop", n_pop, 0, 0}, {"push", n_push, 1, 1},
@@ -1882,7 +1859,7 @@ static int find_method(const char *name, int len) {
     return -1;
 }
 
-/* 대상.메서드(인자...). 점 뒤에는 메서드 호출만 올 수 있다 (맵의 값은 m[이름]으로 읽는다) */
+/* 대상.메서드(인자...). 점 뒤에는 메서드 호출만 올 수 있다 (맵의 값은 m["이름"]으로 읽는다) */
 static void dot(bool can_assign) {
     (void)can_assign;
     if (!check(T_IDENT) && !check(T_TYPE)) { error_at(&P.cur, "'.' 뒤에는 메서드 이름이 필요합니다: xs.push(값)"); return; }
@@ -1891,7 +1868,7 @@ static void dot(bool can_assign) {
     int mi = name.type == T_IDENT ? find_method(name.start, name.len) : -1;
     if (!check(T_LPAREN)) {
         if (mi >= 0) error("메서드는 괄호를 붙여 부릅니다: xs.push(값)");
-        else error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[이름] 또는 m[${키변수}] 형태로 적으세요");
+        else error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[\"이름\"] 형태로 적으세요");
         return;
     }
     if (mi < 0) {
@@ -1938,7 +1915,7 @@ static void list_lit(bool ca) {
     op16(OP_LIST, n);
 }
 
-/* {이름: 값, ${식}: 값} — 맨 이름은 그 글자가 키가 되고, ${식}은 식의 값이 키가 된다 */
+/* {"이름": 값, 변수: 값} — 키는 일반 식이다. 따옴표 없는 이름은 변수로 읽는다 */
 static void map_lit(bool ca) {
     (void)ca;
     int n = 0;
@@ -2644,7 +2621,7 @@ static void runtime_error(const char *fmt, ...) {
 /* 리스트 인덱스 확인. 문제가 있으면 오류 메시지, 없으면 NULL. 음수는 뒤에서부터 센다. */
 static const char *list_index(List *l, Value k, int *out) {
     static char msg[200];
-    if (k.t == V_STR) return "리스트 인덱스는 정수여야 합니다. 변수의 값을 인덱스로 쓰려면 xs[${i}]처럼 ${ }로 적으세요";
+    if (k.t == V_STR) return "리스트 인덱스는 정수여야 합니다";
     if (k.t != V_NUM || k.as.n != floor(k.as.n)) return "리스트 인덱스는 정수여야 합니다";
     double d = k.as.n;
     if (d < 0) d += l->count;
