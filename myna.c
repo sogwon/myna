@@ -15,7 +15,7 @@
  *   - for x in 리스트/맵/문자열, break, continue
  *   - 복합 대입 += -= *= /=, 포함 검사 x in y
  *   - 마크-스윕 가비지 컬렉터 (문자열, 리스트, 맵)
- *   - 내장 함수: len type split input
+ *   - 내장 함수: len type split input args log sleep
  *   - 리스트/맵의 메서드: push remove sort sort_by_value (리스트와 맵 공통), shift pop (리스트만)
  *     리스트의 없는 자리 읽기 xs[9]는 맵의 없는 키처럼 nil
  *     점 형태로만 부른다 (리스트/맵에는 +를 쓰지 않는다. remove, keys, values는 없앰)
@@ -3431,6 +3431,60 @@ static bool n_input(int argc, Value *a, Value *out) {
     return true;
 }
 
+/* args(): 실행할 때 스크립트 이름 뒤에 적은 인자들을 문자열 리스트로 돌려준다.
+ *   ./myna 스크립트.myn 가 나 3   →   args() == ["가", "나", "3"] */
+static int script_argc;
+static char **script_argv;
+static bool n_args(int argc, Value *a, Value *out) {
+    (void)a;
+    NEED_ARGS("args", 0);
+    List *l = list_new();
+    tmp_push(LIST_V(l));                            /* 문자열을 만드는 동안 리스트를 보호 */
+    for (int i = 0; i < script_argc; i++) {
+        Str *s = str_new(script_argv[i], (int)strlen(script_argv[i]));
+        list_push(l, STR_V(s));
+    }
+    tmp_pop();
+    *out = LIST_V(l);
+    return true;
+}
+
+/* log(값, ...): 로그 파일 끝에 "[날짜 시각] 값 값 ..." 한 줄을 덧붙인다.
+ * 로그 파일은 --log 경로 로 정하고, 정하지 않으면 스크립트 이름의 .myn을 .log로 바꾼 파일이다 */
+static char *log_path;
+static FILE *log_file;
+static bool n_log(int argc, Value *a, Value *out) {
+    if (!log_file) {
+        log_file = fopen(log_path, "a");
+        if (!log_file) return nerr("log(): 로그 파일 '%s'을(를) 열 수 없습니다: %s", log_path, strerror(errno));
+    }
+    char stamp[32];
+    time_t now = time(NULL);
+    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    Buf b = {0};
+    for (int i = 0; i < argc; i++) {
+        if (i) buf_add(&b, " ", 1);
+        buf_value(&b, a[i], false, 0);
+    }
+    fprintf(log_file, "[%s] %.*s\n", stamp, b.len, b.p ? b.p : "");
+    fflush(log_file);                               /* 중간에 멈춰도 남도록 줄마다 바로 쓴다 */
+    free(b.p);
+    *out = NIL_V;
+    return true;
+}
+
+/* sleep(초): 그 시간만큼 멈춘다. 소수도 된다: sleep(0.5) */
+static bool n_sleep(int argc, Value *a, Value *out) {
+    NEED_ARGS("sleep", 1);
+    if (a[0].t != V_NUM || !(a[0].as.n >= 0) || a[0].as.n > 1e9) return nerr("sleep(): 0 이상의 초(숫자)가 필요합니다");
+    fflush(stdout);                                 /* 멈추기 전에 지금까지의 출력을 내보낸다 */
+    struct timespec ts;
+    ts.tv_sec = (time_t)a[0].as.n;
+    ts.tv_nsec = (long)((a[0].as.n - (double)ts.tv_sec) * 1e9);
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
+    *out = NIL_V;
+    return true;
+}
 
 /* gc(): 지금 바로 가비지 컬렉션을 실행하고, 해제한 바이트 수를 돌려준다.
  * 인자와 실행 중인 값은 모두 스택에 있으므로(호출 전에 SYNC) 여기서 수집해도 안전하다. */
@@ -3818,15 +3872,32 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "-d") == 0) dump = true;
         else if (strcmp(argv[i], "--gc-stress") == 0) gc_stress = true;
         else if (strcmp(argv[i], "--manual-gc") == 0) gc_manual = true;
-        else path = argv[i];
+        else if (strcmp(argv[i], "--log") == 0) {
+            if (i + 1 >= argc) { fprintf(stderr, "--log 뒤에 로그 파일 경로가 필요합니다\n"); return 64; }
+            log_path = argv[++i];
+        }
+        else {                                      /* 스크립트 이름 뒤는 모두 스크립트의 인자: args() */
+            path = argv[i];
+            script_argc = argc - i - 1;
+            script_argv = argv + i + 1;
+            break;
+        }
     }
-    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] [--manual-gc] 파일.myn\n"); return 64; }
+    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] [--manual-gc] [--log 로그파일] 파일.myn [인자...]\n"); return 64; }
+    if (!log_path) {                                /* 기본 로그 파일: 스크립트 이름의 .myn을 .log로 */
+        size_t n = strlen(path);
+        if (n > 4 && strcmp(path + n - 4, ".myn") == 0) n -= 4;
+        log_path = malloc(n + 5);
+        if (!log_path) return 70;
+        memcpy(log_path, path, n);
+        strcpy(log_path + n, ".log");
+    }
 
     static const struct { const char *name; NativeFn fn; } natives[] = {
         {"clock", n_clock}, {"sqrt", n_sqrt}, {"floor", n_floor}, {"len", n_len},
         
         {"type", n_type},
-        {"split", n_split}, {"input", n_input},
+        {"split", n_split}, {"input", n_input}, {"args", n_args}, {"log", n_log}, {"sleep", n_sleep},
         {"to_json", n_to_json}, {"from_json", n_from_json}, {"gc", n_gc},
     };
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);

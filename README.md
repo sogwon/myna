@@ -26,7 +26,24 @@ cc -O2 -o myna myna.c -lm
 ./myna -d examples/demo.myn          # 컴파일된 바이트코드 보기
 ./myna --gc-stress examples/demo.myn # 객체를 만들 때마다 GC 실행 (검증용)
 ./myna --manual-gc examples/demo.myn # GC를 자동으로 돌리지 않고 gc()를 부를 때만 실행
+./myna 스크립트.myn 가 나 3            # 스크립트 이름 뒤는 스크립트의 인자: args()
+./myna --log 실행.log 스크립트.myn     # log()가 쓸 로그 파일 지정
 ```
+
+## 입력, 로그, 멈춤
+
+```myna
+let 인자 = args()                 # 실행할 때 준 인자들. ./myna a.myn 가 3  →  ["가", "3"]
+let 이름 = input("이름: ")         # 실행 중에 한 줄 입력받기. 입력이 끝났으면 nil
+let 나이 = int(input("나이: "))    # 입력은 문자열이므로 숫자는 바꿔서 쓴다
+log("시작", 이름, 나이)            # 로그 파일에 한 줄 덧붙이기
+sleep(1.5)                        # 1.5초 멈춤
+```
+
+- `args()`는 스크립트 이름 뒤에 적은 인자를 문자열 리스트로 돌려줍니다. `-d`, `--log` 같은 Myna의 옵션은 스크립트 이름 앞에 적습니다.
+- `input()`은 한 줄을 문자열로 돌려줍니다. `input("안내 글")`처럼 안내 글을 먼저 보여줄 수 있습니다.
+- `log(값, ...)`는 로그 파일 끝에 `[2026-01-02 03:04:05] 값 값` 형태로 한 줄을 덧붙입니다. 로그 파일은 `--log 경로`로 정하고, 정하지 않으면 스크립트 이름의 `.myn`을 `.log`로 바꾼 파일입니다(`a.myn` → `a.log`). 파일은 `log()`를 처음 부를 때 만들어지고, 실행할 때마다 뒤에 이어 씁니다.
+- `sleep(초)`는 그 시간만큼 멈춥니다. 소수도 됩니다.
 
 ## AI 에이전트
 
@@ -113,7 +130,7 @@ fn 요약(글: string) -> {제목: string, 핵심: [string]} {
 - `["a", "b"]`처럼 문자열을 나열한 리스트는 "이 문자열들 중 하나"라는 유형입니다. 둘 이상 적어야 하고, `[T]`(T의 리스트)와는 안에 문자열이 오는지로 구분합니다. `"a"|"b"` 표기는 없습니다.
 - 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다.
 - 예약어와 같은 글자는 맵의 키로 쓸 수 없습니다. `{"list": 1}`, `m["free"] = 1`은 모두 오류이고, `from_json`이나 에이전트의 답에 그런 키가 들어 있어도 오류입니다.
-- 내장 함수: `print len type split input to_json from_json gc` 등
+- 내장 함수: `print len type split input args log sleep to_json from_json gc` 등
 - 리스트와 맵의 메서드: `대상.이름(인자)` 형태로만 부른다 (`push(xs, 1)`처럼 부르면 오류. `keys`, `values`는 없어졌다)
 
   | 호출 | 하는 일 | 반환 |

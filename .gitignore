@@ -1,3 +1,4 @@
 myna
 *.o
 *.dSYM/
+*.log
