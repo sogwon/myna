@@ -1,247 +1,247 @@
 # Myna
 
-**Myna는 AI 에이전트 호출을 언어 안에 넣은 인터프리터 언어입니다.**
-쓸 에이전트를 파일 맨 위에 `agent`로 선언해 두고, 일반 코드 사이에서 `ask`와 프롬프트 블록(`/* */`)으로 부릅니다. 결과는 지정한 유형의 값(숫자, 문자열, 리스트, 맵)으로 바로 받아 씁니다.
+**Myna is an interpreted language with AI-agent calls built into the language itself.**
+You declare the agents you want to use with `agent` at the top of the file, then call them from ordinary code with `ask` and a prompt block (`/* */`). The result comes straight back as a value of the type you specified (number, string, list, or map), ready to use.
 
-C 파일 하나(`myna.c`, 약 3천 줄)로 된 바이트코드 인터프리터이며, 외부 라이브러리 없이 C 컴파일러만 있으면 빌드됩니다. 일반 코드는 Python보다 1.5~2배 빠르게 실행됩니다.
+It is a bytecode interpreter in a single C file (`myna.c`, about 3,000 lines) and builds with nothing but a C compiler, with no external libraries. Ordinary code runs 1.5 to 2 times faster than Python.
 
 ```myna
-agent claude                              # 처음 선언한 에이전트가 기본값
-agent 코덱스 = codex
+agent claude                              # the first agent declared is the default
+agent coder = codex
 
-let 합 = ask(claude) -> int /*
-  1부터 100까지 3의 배수의 합은?
+let sum = ask(claude) -> int /*
+  What is the sum of the multiples of 3 from 1 to 100?
 */
-print(합 + 1)                              # 진짜 정수라서 바로 계산
+print(sum + 1)                             # a real integer, so you can compute with it right away
 
-let 리뷰 = "배송은 느렸지만 품질은 최고예요"
-if ask(코덱스) -> ["긍정", "부정", "중립"] /* 이 리뷰의 감정은? ${리뷰} */ == "긍정" { print("좋은 리뷰") }
+let review = "Shipping was slow, but the quality is the best"
+if ask(coder) -> ["positive", "negative", "neutral"] /* What is the sentiment of this review? ${review} */ == "positive" { print("Good review") }
 ```
 
-## 빌드와 실행
+## Build and run
 
 ```sh
 cc -O2 -o myna myna.c -lm
 ./myna examples/demo.myn
-./myna examples/sample.myn 1학기   # 문법을 두루 쓰는 샘플 (가짜 에이전트로 실행됨)
-./myna -d examples/demo.myn          # 컴파일된 바이트코드 보기
-./myna --gc-stress examples/demo.myn # 객체를 만들 때마다 GC 실행 (검증용)
-./myna --version                     # 버전 보기
-./myna --manual-gc examples/demo.myn # GC를 자동으로 돌리지 않고 gc()를 부를 때만 실행
-./myna 스크립트.myn 가 나 3            # 스크립트 이름 뒤는 스크립트의 인자: args()
-./myna --log 실행.log 스크립트.myn     # 로그 파일 지정 (기본: 스크립트.log)
+./myna examples/sample.myn term1   # a sample that exercises most of the syntax (runs with a mock agent)
+./myna -d examples/demo.myn          # show the compiled bytecode
+./myna --gc-stress examples/demo.myn # run the GC every time an object is created (for verification)
+./myna --version                     # show the version
+./myna --manual-gc examples/demo.myn # do not run the GC automatically, only when gc() is called
+./myna script.myn a b 3              # everything after the script name is an argument to the script: args()
+./myna --log run.log script.myn      # set the log file (default: script.log)
 ```
 
-## 입력, 로그, 멈춤
+## Input, logging, and pausing
 
 ```myna
-let 인자 = args()                 # 실행할 때 준 인자들. ./myna a.myn 가 3  →  ["가", "3"]
-let 이름 = input("이름: ")         # 실행 중에 한 줄 입력받기 (언제나 문자열)
-let 나이 = int(input("나이: "))    # 입력은 문자열이므로 숫자는 바꿔서 쓴다
-log("시작", 이름, 나이)            # 화면 없이 로그 파일에만 한 줄 남기기
-sleep(1.5)                        # 1.5초 멈춤
+let argv = args()                 # the arguments given at launch. ./myna a.myn a 3  →  ["a", "3"]
+let name = input("Name: ")        # read one line while running (always a string)
+let age = int(input("Age: "))     # input is a string, so convert it to use it as a number
+log("start", name, age)           # write one line to the log file only, not to the screen
+sleep(1.5)                        # pause for 1.5 seconds
 ```
 
-- `args()`는 스크립트 이름 뒤에 적은 인자를 문자열 리스트로 돌려줍니다. `-d`, `--log` 같은 Myna의 옵션은 스크립트 이름 앞에 적습니다.
-- `input()`은 한 줄을 언제나 문자열로 돌려줍니다. 입력이 끝났으면 빈 문자열 `""`입니다. `input("안내 글")`처럼 안내 글을 먼저 보여줄 수 있습니다.
-- `log(값, ...)`는 화면에 내보내지 않고 로그 파일에만 한 줄을 남깁니다.
-- `sleep(초)`는 그 시간만큼 멈춥니다. 소수도 됩니다.
+- `args()` returns the arguments written after the script name as a list of strings. Myna's own options, such as `-d` and `--log`, go before the script name.
+- `input()` always returns one line as a string. At end of input it returns the empty string `""`. You can show a prompt first, as in `input("prompt text")`.
+- `log(value, ...)` writes one line to the log file only, without printing it to the screen.
+- `sleep(seconds)` pauses for that long. Fractions are allowed.
 
-### 로그 파일
+### Log file
 
-실행하는 동안 화면에 오간 것은 로그 파일에도 그대로 남습니다. 일시는 시작과 종료 줄에만 적습니다.
+Everything that passes across the screen during a run is also written to the log file as is. The date and time appear only on the start and end lines.
 
 ```
-# 성적표.myn
+# report_card.myn
 
 (2026-01-02 03:04:05 시작)
 
-== 1학기 성적표 ==
-이름: 민지
-시작 민지
-[ask] 도우미: 다음 성적표를 보고 한 줄로 격려해줘. …
-[answer] 도우미: 모두 잘했어요!
+== Term 1 report card ==
+Name: Minji
+start Minji
+[ask] helper: Look at the following report card and give one line of encouragement. …
+[answer] helper: Everyone did well!
 실행 오류: ...
   [12번째 줄] <스크립트>
 
 (2026-01-02 03:04:12 종료)
 ```
 
-| 남는 것 | 로그에 적히는 모양 |
+| What is recorded | How it appears in the log |
 |---|---|
-| `print()` 출력 | 화면과 같다 |
-| `input()` | 화면처럼 안내 글 바로 뒤에 입력받은 글: `이름: 민지` |
-| 컴파일 오류, 실행 오류 | 화면과 같다 (호출 경로 포함) |
-| `log(값, ...)` | 값들을 한 줄로. 화면에는 나오지 않고 로그에만 남는다 |
-| 에이전트에 보낸 프롬프트 | `[ask] 에이전트이름: 프롬프트` — 100자까지만 적고, 넘으면 `…` (줄바꿈은 공백으로) |
-| 에이전트가 돌려준 결과 | `[answer] 에이전트이름: 결과` (전체) |
+| `print()` output | Same as on screen |
+| `input()` | As on screen, the entered text right after the prompt: `Name: Minji` |
+| Compile errors, runtime errors | Same as on screen (including the call trace) |
+| `log(value, ...)` | The values on one line. Not shown on screen, recorded in the log only |
+| Prompt sent to an agent | `[ask] agent-name: prompt` — only the first 100 characters, followed by `…` if longer (newlines become spaces) |
+| Result returned by an agent | `[answer] agent-name: result` (in full) |
 
-- 실행마다 `# 스크립트파일명`, `(yyyy-mm-dd hh:mm:ss 시작)`으로 시작해서 `(yyyy-mm-dd hh:mm:ss 종료)`로 끝나고, 사이에 빈 줄을 둡니다. 종료 줄은 오류로 끝나도 적힙니다.
-- 로그 파일은 실행할 때 `--log 경로`로 정합니다. 정하지 않으면 스크립트 이름의 `.myn`을 `.log`로 바꾼 파일입니다(`a.myn` → `a.log`).
-- 실행할 때마다 지우지 않고 뒤에 이어 씁니다.
-- 로그 파일을 열 수 없으면 한 번 알리고 기록 없이 계속 실행합니다(`log()`를 직접 부르면 실행 오류).
+- Each run starts with `# script-file-name` and `(yyyy-mm-dd hh:mm:ss 시작)` and ends with `(yyyy-mm-dd hh:mm:ss 종료)`, with blank lines in between (`시작` is "start", `종료` is "end"). The end line is written even when the run ends with an error.
+- You set the log file with `--log path` at launch. If you do not, it is the script name with `.myn` replaced by `.log` (`a.myn` → `a.log`).
+- The file is not cleared on each run; new output is appended to the end.
+- If the log file cannot be opened, Myna reports it once and keeps running without logging (calling `log()` directly is then a runtime error).
 
-## AI 에이전트
+## AI agents
 
-### 선언
+### Declaration
 
-쓸 에이전트는 파일 맨 위, 다른 문장보다 앞에 선언합니다. **처음 선언한 에이전트가 기본 에이전트**입니다.
+Agents are declared at the top of the file, before any other statement. **The first agent declared is the default agent.**
 
 ```myna
-agent claude                                                  # 이름과 종류가 같을 때
-agent 검토자 = claude {model: "sonnet", tools: ["Read", "Grep"], dir: "."}
-agent 코덱스 = codex {model: "<모델 이름>"}
-agent 제미니 = gemini
-agent 내것 = cli {cmd: "my-agent", args: ["--quiet"]}
+agent claude                                                  # when the name and the kind are the same
+agent reviewer = claude {model: "sonnet", tools: ["Read", "Grep"], dir: "."}
+agent coder = codex {model: "<model name>"}
+agent gem = gemini
+agent mine = cli {cmd: "my-agent", args: ["--quiet"]}
 ```
 
-에이전트는 모두 **명령줄 프로그램(CLI)을 실행하는 방식**으로 부릅니다. Myna는 API 키를 다루지 않으며, 로그인은 각 CLI가 알아서 합니다.
+Every agent is called by **running a command-line program (CLI)**. Myna does not handle API keys; each CLI takes care of its own login.
 
-| 종류 | 실행하는 명령 | 결과 받는 방법 |
+| Kind | Command it runs | How the result is received |
 |---|---|---|
-| `claude` | [Claude Code](https://claude.com/claude-code): `claude -p --output-format json ... -- 프롬프트` | JSON 출력, 유형은 `--json-schema`로 전달 |
-| `codex` | Codex CLI: `codex exec --skip-git-repo-check -- 프롬프트` | 표준 출력 |
-| `gemini` | Gemini CLI: `gemini -p 프롬프트` | 표준 출력 |
-| `cli` | 그 밖의 프로그램: `cmd [args...] 프롬프트` | 표준 출력 |
+| `claude` | [Claude Code](https://claude.com/claude-code): `claude -p --output-format json ... -- prompt` | JSON output; the type is passed with `--json-schema` |
+| `codex` | Codex CLI: `codex exec --skip-git-repo-check -- prompt` | Standard output |
+| `gemini` | Gemini CLI: `gemini -p prompt` | Standard output |
+| `cli` | Any other program: `cmd [args...] prompt` | Standard output |
 
-옵션 값은 글자 그대로 적습니다(문자열, `true`/`false`, 문자열 리스트).
+Option values are written as literals (a string, `true`/`false`, or a list of strings).
 
-- 공통: `cmd`(실행 파일, `cli`는 필수), `args`(덧붙일 실행 인자), `model`, `system`(시스템 프롬프트), `dir`(작업 폴더)
-- `claude` 전용: `tools`(허용 도구), `permission`, `bare`
+- Common: `cmd` (the executable; required for `cli`), `args` (extra command-line arguments), `model`, `system` (system prompt), `dir` (working directory)
+- `claude` only: `tools` (allowed tools), `permission`, `bare`
 
-표준 출력으로 답하는 종류(`codex`, `gemini`, `cli`)는 유형을 지정하면 프롬프트 끝에 JSON Schema 안내를 붙이고, 돌아온 글에서 JSON을 꺼내 읽습니다. `system`은 프롬프트 앞에 붙입니다. `cli`는 `model` 옵션 대신 `args`로 직접 넘깁니다.
+For the kinds that answer on standard output (`codex`, `gemini`, `cli`), specifying a type appends a JSON Schema instruction to the end of the prompt, and the JSON is extracted from the returned text and parsed. `system` is prepended to the prompt. `cli` has no `model` option; pass it directly through `args` instead.
 
-### 호출
+### Calling
 
-선언은 `agent`, 호출은 `ask`로 씁니다. `agent`를 식 자리에 쓰면 컴파일 오류가 납니다.
+You declare with `agent` and call with `ask`. Using `agent` where an expression is expected is a compile error.
 
 ```myna
-ask(에이전트 이름) -> 돌려받을 유형 /*
-  프롬프트 내용
-  프롬프트 내용
+ask(agent_name) -> return_type /*
+  prompt text
+  prompt text
 */
 ```
 
-- 이름을 비운 `ask()`는 기본 에이전트를 씁니다. 괄호는 생략할 수 없습니다.
-- `-> 유형`을 생략하면 답을 문자열로 받습니다. 유형은 변수에 쓰는 표기와 같습니다: `int number string bool`, `[T]`, `{키: T}`, `["a", "b"]`, `T?`. 유형은 JSON Schema로 바뀌어 전달되고, 돌아온 값이 유형과 맞는지 한 번 더 검사합니다.
-- `/* */` 안은 주석이 아니라 에이전트에 보낼 글입니다. 여러 줄을 쓸 수 있고, 앞뒤 빈 줄과 공통 들여쓰기는 걷어냅니다.
-- `${식}`은 그 자리에 식의 값을 넣습니다(리스트와 맵은 JSON으로).
-- 글자 그대로의 `${`는 `\$`로, 블록을 닫지 않는 `*/`는 `\*/`로 적습니다.
-- 호출은 식이므로 `let`, `if`, `return`, 함수 인자 어디에나 쓸 수 있습니다.
-- 셸을 거치지 않고 실행하므로 프롬프트에 어떤 글자가 있어도 안전합니다.
+- `ask()` with no name uses the default agent. The parentheses cannot be omitted.
+- If you omit `-> type`, the answer comes back as a string. Types use the same notation as on variables: `int number string bool`, `[T]`, `{key: T}`, `["a", "b"]`, `T?`. The type is converted to JSON Schema and passed along, and the returned value is checked against the type once more.
+- What is inside `/* */` is not a comment but the text sent to the agent. It can span multiple lines; leading and trailing blank lines and the common indentation are stripped.
+- `${expr}` inserts the value of the expression at that spot (lists and maps as JSON).
+- Write a literal `${` as `\$`, and a `*/` that does not close the block as `\*/`.
+- A call is an expression, so it can be used anywhere: in `let`, `if`, `return`, or a function argument.
+- It runs without going through a shell, so the prompt is safe no matter what characters it contains.
 
 ```myna
-fn 요약(글: string) -> {제목: string, 핵심: [string]} {
-  return ask(검토자) -> {제목: string, 핵심: [string]} /*
-    다음 글을 세 줄 이내 핵심으로 요약해줘.
+fn summarize(text: string) -> {title: string, points: [string]} {
+  return ask(reviewer) -> {title: string, points: [string]} /*
+    Summarize the following text into at most three key points.
 
-    ${글}
+    ${text}
   */
 }
 ```
 
-### 설치 없이 시험하기
+### Trying it without installing anything
 
-가짜 Claude Code(`test/mock_claude.py`)와 표준 출력으로 답하는 가짜 CLI(`test/mock_cli.py`)로 시험합니다.
+Test with a mock Claude Code (`test/mock_claude.py`) and a mock CLI that answers on standard output (`test/mock_cli.py`).
 
 ```sh
 ./myna examples/agent_test.myn
 ```
 
-## 언어 요약
+## Language summary
 
-처음이라면 [가이드](docs/guide.md)를 차례로 따라 해 보세요. 전체 규칙은 [문법 정리](docs/grammar.md)에 표로 모아 두었습니다.
+If you are new, work through the [guide](docs/guide.md) in order. The complete rules are collected in tables in the [grammar reference](docs/grammar.md).
 
-- 세미콜론 없는 한 줄 한 문장, `{ }` 블록, 한글 식별자
-- 호출은 반드시 괄호를 붙입니다: `print(값, ...)`, `ask()`, `f(x)`. `print x`나 괄호 없는 `ask`는 컴파일 오류입니다.
-- `agent`, `ask`, `let`, `free`, `fn`, `if/else`, `while`, `for x in 범위/리스트/맵/문자열`, `break`, `continue`
-- 리스트와 맵에는 `+`, `-` 연산자를 쓰지 않고 아래 메서드로만 바꿉니다. `==`와 `!=`는 리스트와 맵의 내용을 비교합니다(맵은 키 순서를 따지지 않음).
-- 문자열은 큰따옴표로 적고, `${식}`은 그 자리에 식의 값을 넣습니다: `"합: ${x + 1}"`, `"이름: ${m["이름"]}"`. 글자 그대로의 `${`는 `\$`로 적습니다.
-- 리스트 `[1, 2]`, 맵 `{"이름": "값"}`, 클로저 없는 일급 함수
-- 맵의 키는 일반 식입니다. 글자 키는 따옴표를 붙이고(`{"이름": "민지"}`), 따옴표 없는 이름은 변수로 읽습니다(`{과목: 85}`는 변수 `과목`의 값이 키). 숫자와 계산한 값도 쓸 수 있습니다: `{1: "a", "기말 " + 과목: 70}`.
-- 대괄호 안도 일반 식입니다: `m["이름"]`, `m[키변수]`, `xs[0]`, `xs[-1]`, `xs[i]`, `xs[i + 1]`. `m[이름]`은 변수 `이름`의 값을 키로 씁니다.
-- 없는 자리를 읽으면 리스트도 맵도 `nil`입니다: `xs[99]`, `m["없는키"]`.
-- `m.이름` 표기는 없습니다. 키 자리에 `${ }`는 쓰지 않습니다(`${ }`는 문자열과 프롬프트 안에서만 씁니다).
-- 선택적 유형 표기: `int number string bool any list map fn`, `[T]`, `{키: T}`, `["a", "b"]`, `T?`. 적은 곳만 실행 중에 검사합니다. 유형 표기의 키는 이름 그대로 적고(`{이름: string}`), 이름으로 적을 수 없는 키만 따옴표를 붙입니다(`{"기말 점수": int}`).
-- `["a", "b"]`처럼 문자열을 나열한 리스트는 "이 문자열들 중 하나"라는 유형입니다. 둘 이상 적어야 하고, `[T]`(T의 리스트)와는 안에 문자열이 오는지로 구분합니다. `"a"|"b"` 표기는 없습니다.
-- 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다.
-- 예약어와 같은 글자는 맵의 키로 쓸 수 없습니다. `{"list": 1}`, `m["free"] = 1`은 모두 오류이고, `from_json`이나 에이전트의 답에 그런 키가 들어 있어도 오류입니다.
-- 내장 함수: `print len type split input args log sleep to_json from_json gc` 등
-- 리스트와 맵의 메서드: `대상.이름(인자)` 형태로만 부른다 (`push(xs, 1)`처럼 부르면 오류. `keys`, `values`는 없어졌다)
+- One statement per line with no semicolons, `{ }` blocks, Korean identifiers
+- Calls always take parentheses: `print(value, ...)`, `ask()`, `f(x)`. `print x` or `ask` without parentheses is a compile error.
+- `agent`, `ask`, `let`, `free`, `fn`, `if/else`, `while`, `for x in range/list/map/string`, `break`, `continue`
+- Lists and maps do not use the `+` and `-` operators; they are changed only through the methods below. `==` and `!=` compare the contents of lists and maps (key order does not matter for maps).
+- Strings are written in double quotes, and `${expr}` inserts the value of the expression at that spot: `"sum: ${x + 1}"`, `"name: ${m["name"]}"`. Write a literal `${` as `\$`.
+- Lists `[1, 2]`, maps `{"name": "value"}`, first-class functions without closures
+- Map keys are ordinary expressions. Literal text keys take quotes (`{"name": "Minji"}`), and an unquoted name is read as a variable (`{subject: 85}` uses the value of the variable `subject` as the key). Numbers and computed values work too: `{1: "a", "final " + subject: 70}`.
+- What goes inside square brackets is also an ordinary expression: `m["name"]`, `m[key_var]`, `xs[0]`, `xs[-1]`, `xs[i]`, `xs[i + 1]`. `m[name]` uses the value of the variable `name` as the key.
+- Reading a slot that does not exist gives `nil` for both lists and maps: `xs[99]`, `m["missing_key"]`.
+- There is no `m.name` notation. `${ }` is not used in key position (`${ }` is used only inside strings and prompts).
+- Optional type annotations: `int number string bool any list map fn`, `[T]`, `{key: T}`, `["a", "b"]`, `T?`. Only the places you annotate are checked at run time. Keys in a type annotation are written as bare names (`{name: string}`), and only keys that cannot be written as a name take quotes (`{"final score": int}`).
+- A list of string literals such as `["a", "b"]` is the type "one of these strings". It needs at least two entries, and it is told apart from `[T]` (a list of T) by whether strings appear inside. There is no `"a"|"b"` notation.
+- The type names `int number string bool any list map` are reserved words, so they cannot be used as variable or function names.
+- Text that matches a reserved word cannot be used as a map key. `{"list": 1}` and `m["free"] = 1` are both errors, and it is also an error when `from_json` or an agent's answer contains such a key.
+- Built-in functions: `print len type split input args log sleep to_json from_json gc`, and more
+- List and map methods: called only in the form `target.name(args)` (calling `push(xs, 1)` is an error. `keys` and `values` have been removed)
 
-  | 호출 | 하는 일 | 반환 |
+  | Call | What it does | Returns |
   |---|---|---|
-  | `xs.push(값)` | 뒤에 더하기 | `xs` |
-  | `xs.push(리스트)` | 원소들을 뒤에 잇기 | `xs` |
-  | `m.push(맵)` | 맵을 합치기. 같은 키는 뒤 맵의 값 | `m` |
-  | `xs.remove(값)` | 그 값과 같은 원소를 모두 빼기 | `xs` |
-  | `xs.remove([값, ...])` | 리스트에 든 값들을 모두 빼기 | `xs` |
-  | `m.remove(키)` | 키로 키:값 삭제 | `m` |
-  | `m.remove([키, ...])` | 리스트에 든 키들을 삭제 | `m` |
-  | `xs.sort()` | 값으로 정렬 | `xs` |
-  | `m.sort()` | 키로 정렬 | `m` |
-  | `m.sort_by_value()` | 값으로 정렬 (리스트에서는 `sort()`와 같다) | `m` |
-  | `xs.shift()` | 앞에서 빼기 (리스트만) | 뺀 값 (비었으면 `nil`) |
-  | `xs.pop()` | 뒤에서 빼기 (리스트만) | 뺀 값 (비었으면 `nil`) |
+  | `xs.push(value)` | Append to the end | `xs` |
+  | `xs.push(list)` | Append the elements to the end | `xs` |
+  | `m.push(map)` | Merge the map. For equal keys, the value from the later map wins | `m` |
+  | `xs.remove(value)` | Remove every element equal to that value | `xs` |
+  | `xs.remove([value, ...])` | Remove all of the values in the list | `xs` |
+  | `m.remove(key)` | Delete the key:value pair by key | `m` |
+  | `m.remove([key, ...])` | Delete the keys in the list | `m` |
+  | `xs.sort()` | Sort by value | `xs` |
+  | `m.sort()` | Sort by key | `m` |
+  | `m.sort_by_value()` | Sort by value (same as `sort()` on a list) | `m` |
+  | `xs.shift()` | Remove from the front (lists only) | The removed value (`nil` if empty) |
+  | `xs.pop()` | Remove from the end (lists only) | The removed value (`nil` if empty) |
 
-  - 같은 이름은 리스트와 맵에서 같은 일을 합니다: `push`는 더하기, `remove`는 빼기, `sort`는 정렬.
-  - 맵에 키:값 하나를 넣는 방법은 `m["키"] = 값` 하나뿐입니다. `m.set`과 `m.add`는 없습니다.
-  - `shift`, `pop`을 뺀 나머지는 대상을 돌려주므로 이어 쓸 수 있습니다: `m.push({"a": 1}).remove("b")`.
-  - `push`와 `remove`에 리스트를 주면 항상 그 안의 원소들을 하나씩 다룹니다. 리스트 자체를 원소 하나로 다루려면 한 번 더 감쌉니다: `xs.push([[1, 2]])`, `xs.remove([[1, 2]])`.
-  - `remove`는 없는 값·없는 키와 키가 될 수 없는 값(`nil` 등)을 그냥 넘어갑니다. 메서드 인자에서 키는 값이므로 문자열로 적습니다: `m.remove("이름")`.
-  - 정렬 순서는 불리언 < 숫자 < 문자열 < 그 밖의 값이고, 같은 값끼리는 원래 순서를 지킵니다. `nil`, 리스트, 맵, 함수는 맨 뒤에 원래 순서대로 모입니다.
-  - 점 뒤에는 이 메서드들만 올 수 있습니다. 메서드 이름은 예약어가 아니라서 변수 이름으로 쓸 수 있습니다.
-  - 맵의 키 목록은 `list(m)`으로 얻습니다.
-- 유형 변환: 유형 이름을 함수처럼 부른다 (`str`, `num`, `join`은 없어졌다)
+  - The same name does the same job on lists and maps: `push` adds, `remove` removes, `sort` sorts.
+  - The only way to put a single key:value pair into a map is `m["key"] = value`. There is no `m.set` or `m.add`.
+  - Everything except `shift` and `pop` returns the target, so calls can be chained: `m.push({"a": 1}).remove("b")`.
+  - When `push` or `remove` is given a list, it always handles the elements inside one by one. To treat the list itself as a single element, wrap it once more: `xs.push([[1, 2]])`, `xs.remove([[1, 2]])`.
+  - `remove` simply skips missing values, missing keys, and values that cannot be keys (`nil` and so on). In a method argument a key is a value, so write it as a string: `m.remove("name")`.
+  - The sort order is booleans < numbers < strings < everything else, and equal values keep their original order. `nil`, lists, maps, and functions gather at the end in their original order.
+  - Only these methods can follow a dot. Method names are not reserved words, so they can be used as variable names.
+  - Get the list of a map's keys with `list(m)`.
+- Type conversion: call the type name like a function (`str`, `num`, and `join` have been removed)
 
-  | 호출 | 결과 |
+  | Call | Result |
   |---|---|
-  | `string(값)` | 값을 글자로. `string(29)` → `"29"` |
-  | `string(리스트, 구분자)` | 원소를 구분자로 이어서. `string(["a", "b"], ", ")` → `"a, b"` |
-  | `number(값)` | 숫자로. `number("3.5")` → `3.5`, 숫자로 읽을 수 없는 문자열은 `nil`, `true`/`false`는 `1`/`0` |
-  | `int(값)` | 정수로, 소수점 아래는 버림. `int("-2.9")` → `-2` |
-  | `bool(값)` | `nil`과 `false`만 `false`, 나머지는 `true` (`0`과 `""`도 `true`) |
-  | `list(값)` | 리스트는 복사, 문자열은 글자들, 맵은 키들. `list("가나")` → `["가", "나"]` |
-  | `map(값)` | 맵은 복사, `[[키, 값], ...]` 리스트는 맵으로. `map([["a", 1]])` → `{"a": 1}` |
+  | `string(value)` | The value as text. `string(29)` → `"29"` |
+  | `string(list, separator)` | The elements joined with the separator. `string(["a", "b"], ", ")` → `"a, b"` |
+  | `number(value)` | As a number. `number("3.5")` → `3.5`; a string that cannot be read as a number gives `nil`; `true`/`false` give `1`/`0` |
+  | `int(value)` | As an integer, dropping the fractional part. `int("-2.9")` → `-2` |
+  | `bool(value)` | Only `nil` and `false` are `false`; everything else is `true` (`0` and `""` are `true` too) |
+  | `list(value)` | A list is copied, a string becomes its characters, a map becomes its keys. `list("ab")` → `["a", "b"]` |
+  | `map(value)` | A map is copied, a `[[key, value], ...]` list becomes a map. `map([["a", 1]])` → `{"a": 1}` |
 
-  바꿀 수 없는 종류의 값(`number([1])`, `list(3)` 등)은 실행 오류다. 복사는 얕은 복사다.
+  Values of a kind that cannot be converted (`number([1])`, `list(3)`, and so on) are a runtime error. Copies are shallow.
 
-## 변수 해제
+## Freeing variables
 
-변수는 `let`으로 선언하고, 다 쓴 변수는 `free`로 해제할 수 있습니다.
+Variables are declared with `let`, and a variable you are done with can be released with `free`.
 
 ```myna
-let 로그 = ask() -> [string] /* 로그 파일을 읽어줘 */
-let 개수 = len(로그)
-free 로그              # 여기서부터 '로그'는 없는 변수
-gc()                   # 바로 메모리를 돌려받고 싶을 때
+let lines = ask() -> [string] /* Read the log file */
+let count = len(lines)
+free lines             # from here on, 'lines' is no longer a variable
+gc()                   # when you want the memory back right away
 ```
 
-- `free`는 변수와 값의 연결을 끊습니다. 그 값을 가리키는 곳이 더 없으면 다음 GC 때 메모리가 회수됩니다. 다른 변수나 리스트가 같은 값을 가리키고 있으면 값은 살아 있습니다.
-- 해제한 변수를 쓰면 오류입니다(지역 변수는 컴파일 오류, 전역 변수는 실행 오류). `let`으로 새로 선언하면 다시 쓸 수 있습니다.
-- 지역 변수는 선언한 블록 안에서만 해제할 수 있습니다. `if`나 반복문 같은 안쪽 블록에서 바깥 지역 변수를 해제할 수 없습니다. 전역 변수는 어디서든 해제할 수 있습니다.
-- `free a, b`처럼 여러 개를 한 번에 해제할 수 있습니다. 함수는 해제할 수 없습니다.
-- `free`를 쓰지 않아도 지역 변수는 블록이 끝나면 자동으로 사라집니다.
+- `free` breaks the link between a variable and its value. If nothing else refers to that value, its memory is reclaimed at the next GC. If another variable or a list refers to the same value, the value stays alive.
+- Using a freed variable is an error (a compile error for local variables, a runtime error for global variables). Declaring it again with `let` makes it usable again.
+- A local variable can be freed only inside the block where it was declared. An inner block such as an `if` or a loop cannot free a local variable from an outer block. Global variables can be freed anywhere.
+- Several can be freed at once, as in `free a, b`. Functions cannot be freed.
+- Even without `free`, local variables disappear automatically when their block ends.
 
-## 구현
+## Implementation
 
-- 소스 → 렉서 → Pratt 파서가 한 번에 바이트코드로 컴파일 → 스택 VM
-- computed goto 디스패치, 변수는 컴파일 시점에 슬롯 번호로 변환
-- 자주 쓰는 패턴을 합친 명령어(`n - 1` → `SUB_K`, `if n < 2` → `JLT_K` 등)
-- 문자열, 리스트, 맵을 관리하는 마크-스윕 GC. 할당량이 기준을 넘으면 자동으로 실행되고, `gc()`로 직접 실행할 수도 있음
+- Source → lexer → Pratt parser compiling to bytecode in a single pass → stack VM
+- Computed-goto dispatch; variables are resolved to slot numbers at compile time
+- Instructions that fuse common patterns (`n - 1` → `SUB_K`, `if n < 2` → `JLT_K`, and so on)
+- A mark-and-sweep GC that manages strings, lists, and maps. It runs automatically when allocation passes a threshold, and can also be run directly with `gc()`
 
-| 벤치마크 | Myna | Python 3.13 |
+| Benchmark | Myna | Python 3.13 |
 |---|---|---|
-| fib(32) | 0.10초 | 0.20초 |
-| for 루프 3천만 회 | 0.78초 | 1.69초 |
-| while 루프 2천만 회 | 0.58초 | 0.82초 |
-| 리스트 3백만 | 0.15초 | 0.37초 |
-| 맵 50만 | 0.08초 | 0.13초 |
+| fib(32) | 0.10 s | 0.20 s |
+| for loop, 30 million iterations | 0.78 s | 1.69 s |
+| while loop, 20 million iterations | 0.58 s | 0.82 s |
+| List, 3 million | 0.15 s | 0.37 s |
+| Map, 500,000 | 0.08 s | 0.13 s |
 
-## 상태
+## Status
 
-배포 버전 1.0입니다.
+This is release version 1.0.
 
-## 라이선스
+## License
 
 [MIT](LICENSE) © 2026 Sogwon Choé
