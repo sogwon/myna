@@ -2707,7 +2707,17 @@ static bool run(Fn *script) {
             sp--;
             sp[-1] = LIST_V(r);
         }
-        else ERR("'+'는 숫자끼리, 리스트끼리, 또는 문자열과 함께만 쓸 수 있습니다");
+        else if (a.t == V_MAP && b.t == V_MAP) {            /* 맵 + 맵 → 둘을 합친 새 맵. 같은 키는 오른쪽 값 */
+            SYNC();
+            Map *r = map_new();
+            for (int i = 0; i < a.as.m->count; i++)
+                if (a.as.m->entries[i].key.t != V_UNDEF) map_set(r, a.as.m->entries[i].key, a.as.m->entries[i].val);
+            for (int i = 0; i < b.as.m->count; i++)
+                if (b.as.m->entries[i].key.t != V_UNDEF) map_set(r, b.as.m->entries[i].key, b.as.m->entries[i].val);
+            sp--;
+            sp[-1] = MAP_V(r);
+        }
+        else ERR("'+'는 숫자끼리, 리스트끼리, 맵끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
     CASE(OP_SUB) ARITH(-); NEXT();
@@ -2754,7 +2764,7 @@ static bool run(Fn *script) {
         Value k = K[READ16()];
         if (TOP(0).t == V_NUM) sp[-1].as.n += k.as.n;
         else if (TOP(0).t == V_STR) { SYNC(); Str *r = concat(TOP(0), k); sp[-1] = STR_V(r); }
-        else ERR("'+'는 숫자끼리, 리스트끼리, 또는 문자열과 함께만 쓸 수 있습니다");
+        else ERR("'+'는 숫자끼리, 리스트끼리, 맵끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
     CASE(OP_SUB_K) ARITH_K(-); NEXT();
