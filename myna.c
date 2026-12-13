@@ -30,6 +30,7 @@
  *   - free 이름: 변수를 명시적으로 해제한다 (값은 다음 GC 때 회수)
  *   - 호출은 반드시 괄호를 붙인다: print(값, ...), ask(), ask(이름)
  *   - 맵의 값은 m["이름"], m[키변수]로만 읽고 쓴다 (m.이름 표기는 없앰)
+ *   - 문자열 안의 ${식}은 그 자리에 식의 값을 넣는다: "합: ${x}"
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -1137,6 +1138,31 @@ static TType keyword(const char *s, int n) {
     return T_IDENT;
 }
 
+/* 여는 따옴표 다음부터 닫는 따옴표까지 읽는다.
+ * ${식} 안은 코드이므로 그 안의 따옴표는 문자열을 닫지 않는다: "이름: ${m["이름"]}" */
+static bool lex_string_rest(void) {
+    while (peek() != '"') {
+        if (at_end()) return false;
+        if (peek() == '\n') L.line++;
+        if (peek() == '\\' && peek2() != '\0') { adv(); adv(); continue; }
+        if (peek() == '$' && peek2() == '{') {
+            adv(); adv();
+            for (int depth = 1; depth > 0;) {
+                if (at_end()) return false;
+                char c = adv();
+                if (c == '\n') L.line++;
+                else if (c == '{') depth++;
+                else if (c == '}') depth--;
+                else if (c == '"' && !lex_string_rest()) return false;
+            }
+            continue;
+        }
+        adv();
+    }
+    adv();
+    return true;
+}
+
 static Token lex(void) {
     skip_ws();
     L.start = L.cur;
@@ -1182,13 +1208,7 @@ static Token lex(void) {
         if (lmatch('=')) return make(T_BANGEQ);
         return err_tok("'!' 대신 'not'을 쓰세요");
     case '"':
-        while (peek() != '"' && !at_end()) {
-            if (peek() == '\n') L.line++;
-            if (peek() == '\\' && peek2() != '\0') adv();
-            adv();
-        }
-        if (at_end()) return err_tok("문자열이 닫히지 않았습니다");
-        adv();
+        if (!lex_string_rest()) return err_tok("문자열이 닫히지 않았습니다");
         return make(T_STRING);
     }
     return err_tok("알 수 없는 문자입니다");
@@ -1244,6 +1264,16 @@ static void advance(void) {
 static bool check(TType t) { return P.cur.type == t; }
 static bool match(TType t) { if (!check(t)) return false; advance(); return true; }
 static void consume(TType t, const char *m) { if (check(t)) advance(); else error_cur(m); }
+/* 유형 표기나 agent 옵션처럼 실행 전에 값이 정해져야 하는 자리의 문자열(P.prev)에는 ${식}을 쓸 수 없다 */
+static void no_interp(void) {
+    for (int i = 1; i + 2 < P.prev.len; i++) {
+        if (P.prev.start[i] == '\\') { i++; continue; }
+        if (P.prev.start[i] == '$' && P.prev.start[i + 1] == '{') {
+            error("이 자리의 문자열에는 ${식}을 쓸 수 없습니다 (글자 그대로 쓰려면 \\$ 로 적으세요)");
+            return;
+        }
+    }
+}
 /* 새 이름을 받는 자리. 유형 이름이 오면 예약어라고 알려 준다 */
 static void consume_name(const char *m) {
     if (check(T_TYPE)) error_cur("유형 이름(int, number, string, bool, any, list, map)은 예약어라서 이름으로 쓸 수 없습니다");
@@ -1388,7 +1418,7 @@ static Value parse_type(void) {
             Str *k;
             if (reserved_key()) break;
             if (match(T_IDENT)) k = str_new(P.prev.start, P.prev.len);
-            else if (match(T_STRING)) k = str_new(P.prev.start + 1, P.prev.len - 2);
+            else if (match(T_STRING)) { no_interp(); k = str_new(P.prev.start + 1, P.prev.len - 2); }
             else { error_cur("맵 유형의 키 이름이 필요합니다"); break; }
             consume(T_COLON, "맵 유형의 키 뒤에 ':'가 필요합니다");
             map_set(m, STR_V(k), parse_type());
@@ -1398,11 +1428,13 @@ static Value parse_type(void) {
         if (m->live == 0) error("맵 유형에는 키를 하나 이상 적어야 합니다 (아무 맵이나 받으려면 map)");
         t = MAP_V(m);
     } else if (match(T_STRING)) {
+        no_interp();
         Buf b = {0};
         int n = 1;
         buf_add(&b, P.prev.start + 1, P.prev.len - 2);
         while (match(T_PIPE)) {
             consume(T_STRING, "'|' 뒤에는 선택지 문자열이 필요합니다");
+            no_interp();
             buf_add(&b, "|", 1);
             buf_add(&b, P.prev.start + 1, P.prev.len - 2);
             n++;
@@ -1536,12 +1568,52 @@ static char *unescape(Token t, int *len) {
     return buf;
 }
 
+/* 문자열 조각(이스케이프 처리 전)을 상수로 올린다 */
+static void emit_str_piece(const char *p, int n) {
+    int len;
+    char *buf = unescape((Token){T_STRING, p - 1, n + 2, 0}, &len);
+    emit_const(STR_V(str_new(buf, len)));
+    free(buf);
+}
+
+/* 문자열. "합: ${x}"처럼 ${식}이 있으면 그 자리에 식의 값을 넣는다:
+ *   "글1" + (식) + "글2" + ...   로 컴파일한다. 글자 그대로의 ${ 는 \$ 로 적는다. */
 static void string(bool ca) {
     (void)ca;
-    int n;
-    char *buf = unescape(P.prev, &n);
-    emit_const(STR_V(str_new(buf, n)));
-    free(buf);
+    Token t = P.prev;
+    const char *p = t.start + 1, *end = t.start + t.len - 1, *piece = p;
+    bool any = false;
+    for (; p < end; p++) {
+        if (*p == '\\' && p + 1 < end) { p++; continue; }
+        if (*p != '$' || p + 1 >= end || p[1] != '{') continue;
+
+        emit_str_piece(piece, (int)(p - piece));
+        if (any) op(OP_ADD);
+        any = true;
+
+        /* ${ 뒤의 식을 그 자리에서 컴파일한다. 끝나면 렉서와 토큰을 원래대로 돌려놓는다 */
+        Token saved_cur = P.cur;
+        const char *saved_lstart = L.start, *saved_lcur = L.cur;
+        int saved_line = L.line, line = t.line;
+        for (const char *q = p; q < end; q++) if (*q == '\n') line--;   /* t.line은 문자열이 끝난 줄 */
+        L.cur = p + 2;
+        L.line = line;
+        advance();
+        if (check(T_RBRACE)) error_cur("${ } 안에 식이 필요합니다");
+        else expression();
+        bool ok = check(T_RBRACE);
+        if (!ok) error_cur("문자열 안의 ${식}은 '}'로 닫아야 합니다");
+        const char *after = L.cur;              /* 닫는 '}' 바로 뒤 */
+        L.start = saved_lstart; L.cur = saved_lcur; L.line = saved_line;
+        P.cur = saved_cur;
+        P.prev = t;
+        if (!ok) return;
+        op(OP_ADD);
+        p = after - 1;
+        piece = after;
+    }
+    if (!any) { emit_str_piece(piece, (int)(end - piece)); return; }
+    if (end > piece) { emit_str_piece(piece, (int)(end - piece)); op(OP_ADD); }
 }
 
 static void literal(bool ca) {
@@ -2138,6 +2210,7 @@ static void agent_option(Agent *a) {
         consume(T_LBRACKET, "이 옵션의 값은 [\"a\", \"b\"] 같은 문자열 리스트여야 합니다");
         while (!check(T_RBRACKET) && !check(T_EOF)) {
             consume(T_STRING, "리스트 안에는 문자열만 넣을 수 있습니다");
+            no_interp();
             if (P.panic) break;
             char *t = unescape(P.prev, NULL);
             if (tools) {
@@ -2163,6 +2236,7 @@ static void agent_option(Agent *a) {
     }
     consume(T_STRING, "이 옵션의 값은 문자열로 적어야 합니다");
     if (P.panic) return;
+    no_interp();
     free(*slot);
     *slot = unescape(P.prev, NULL);
 }
