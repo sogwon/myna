@@ -97,6 +97,8 @@ fn 요약(글: string) -> {제목: string, 핵심: [string]} {
 
 ## 언어 요약
 
+전체 문법은 [docs/grammar.md](docs/grammar.md)에 정리되어 있습니다.
+
 - 세미콜론 없는 한 줄 한 문장, `{ }` 블록, 한글 식별자
 - 호출은 반드시 괄호를 붙입니다: `print(값, ...)`, `ask()`, `f(x)`. `print x`나 괄호 없는 `ask`는 컴파일 오류입니다.
 - `agent`, `ask`, `let`, `free`, `fn`, `if/else`, `while`, `for x in 범위/리스트/맵/문자열`, `break`, `continue`
