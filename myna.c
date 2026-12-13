@@ -16,7 +16,8 @@
  *   - 복합 대입 += -= *= /=, 포함 검사 x in y
  *   - 마크-스윕 가비지 컬렉터 (문자열, 리스트, 맵)
  *   - 내장 함수: len type split input
- *   - 리스트/맵의 메서드: xs.shift() xs.pop() xs.push(v) m.set(k, v) m.remove(k) m.add(m2) m.sort() m.sort_by_value()
+ *   - 리스트/맵의 메서드: push remove sort sort_by_value (리스트와 맵 공통), shift pop (리스트만)
+ *     리스트의 없는 자리 읽기 xs[9]는 맵의 없는 키처럼 nil
  *     점 형태로만 부른다 (리스트/맵에는 +를 쓰지 않는다. remove, keys, values는 없앰)
  *   - 합친 명령어: n - 1 → SUB_K, if n < 2 → JLT_K, x = ... → SET_*_POP
  *   - to_json / from_json
@@ -1070,8 +1071,6 @@ static bool n_map(int argc, Value *a, Value *out);
 static bool n_shift(int argc, Value *a, Value *out);
 static bool n_pop(int argc, Value *a, Value *out);
 static bool n_push(int argc, Value *a, Value *out);
-static bool n_add(int argc, Value *a, Value *out);
-static bool n_set(int argc, Value *a, Value *out);
 static bool n_remove(int argc, Value *a, Value *out);
 static bool n_sort(int argc, Value *a, Value *out);
 static bool n_sort_by_value(int argc, Value *a, Value *out);
@@ -1873,8 +1872,8 @@ static void index_(bool can_assign) {
 /* m.이름 표기는 없다. 맵의 값은 m[이름]이나 m[${키변수}]로만 읽고 쓴다 */
 /* 리스트와 맵의 메서드. 대상.이름(인자) 형태로만 부른다 */
 static const struct { const char *name; NativeFn fn; int min, max; } methods[] = {
-    {"shift", n_shift, 0, 0}, {"pop", n_pop, 0, 0}, {"push", n_push, 1, 1}, {"add", n_add, 1, 1},
-    {"set", n_set, 2, 2}, {"remove", n_remove, 1, 1}, {"sort", n_sort, 0, 0}, {"sort_by_value", n_sort_by_value, 0, 0},
+    {"shift", n_shift, 0, 0}, {"pop", n_pop, 0, 0}, {"push", n_push, 1, 1},
+    {"remove", n_remove, 1, 1}, {"sort", n_sort, 0, 0}, {"sort_by_value", n_sort_by_value, 0, 0},
 };
 #define NMETHODS ((int)(sizeof methods / sizeof methods[0]))
 static int find_method(const char *name, int len) {
@@ -1895,7 +1894,14 @@ static void dot(bool can_assign) {
         else error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[이름] 또는 m[${키변수}] 형태로 적으세요");
         return;
     }
-    if (mi < 0) error("모르는 메서드입니다. 쓸 수 있는 메서드: shift pop push set remove add sort sort_by_value");
+    if (mi < 0) {
+        if (name.len == 3 && memcmp(name.start, "set", 3) == 0)
+            error("set 메서드는 없습니다. 맵에 값을 넣으려면 m[키] = 값으로 적으세요");
+        else if (name.len == 3 && memcmp(name.start, "add", 3) == 0)
+            error("add 메서드는 없습니다. 맵을 합치려면 m.push(맵)으로 적으세요");
+        else
+            error("모르는 메서드입니다. 쓸 수 있는 메서드: shift pop push remove sort sort_by_value");
+    }
     advance();
     int argc = 0;
     if (!check(T_RPAREN)) {
@@ -2637,13 +2643,13 @@ static void runtime_error(const char *fmt, ...) {
 
 /* 리스트 인덱스 확인. 문제가 있으면 오류 메시지, 없으면 NULL. 음수는 뒤에서부터 센다. */
 static const char *list_index(List *l, Value k, int *out) {
-    static char msg[96];
+    static char msg[200];
     if (k.t == V_STR) return "리스트 인덱스는 정수여야 합니다. 변수의 값을 인덱스로 쓰려면 xs[${i}]처럼 ${ }로 적으세요";
     if (k.t != V_NUM || k.as.n != floor(k.as.n)) return "리스트 인덱스는 정수여야 합니다";
     double d = k.as.n;
     if (d < 0) d += l->count;
     if (d < 0 || d >= l->count) {
-        snprintf(msg, sizeof msg, "리스트 범위를 벗어난 인덱스입니다: %.0f (길이 %d)", k.as.n, l->count);
+        snprintf(msg, sizeof msg, "리스트 범위를 벗어난 자리에는 값을 넣을 수 없습니다: %.0f (길이 %d). 뒤에 더하려면 xs.push(값)을 쓰세요", k.as.n, l->count);
         return msg;
     }
     *out = (int)d;
@@ -2780,7 +2786,7 @@ static bool run(Fn *script) {
             sp[-1] = STR_V(r);
         }
         else if (a.t == V_LIST || b.t == V_LIST) ERR("리스트에는 '+'를 쓸 수 없습니다. 뒤에 더하려면 xs.push(값)이나 xs.push(리스트)를 쓰세요");
-        else if (a.t == V_MAP || b.t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 더하려면 m.set(키, 값)이나 m.add(맵)을 쓰세요");
+        else if (a.t == V_MAP || b.t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 값을 넣으려면 m[키] = 값, 맵을 합치려면 m.push(맵)을 쓰세요");
         else ERR("'+'는 숫자끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
@@ -2829,7 +2835,7 @@ static bool run(Fn *script) {
         if (TOP(0).t == V_NUM) sp[-1].as.n += k.as.n;
         else if (TOP(0).t == V_STR) { SYNC(); Str *r = concat(TOP(0), k); sp[-1] = STR_V(r); }
         else if (TOP(0).t == V_LIST) ERR("리스트에는 '+'를 쓸 수 없습니다. 뒤에 더하려면 xs.push(값)이나 xs.push(리스트)를 쓰세요");
-        else if (TOP(0).t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 더하려면 m.set(키, 값)이나 m.add(맵)을 쓰세요");
+        else if (TOP(0).t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 값을 넣으려면 m[키] = 값, 맵을 합치려면 m.push(맵)을 쓰세요");
         else ERR("'+'는 숫자끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
@@ -2960,9 +2966,14 @@ static bool run(Fn *script) {
         Value o = TOP(1), k = TOP(0), r = NIL_V;
         if (o.t == V_LIST) {
             int i;
-            const char *e = list_index(o.as.l, k, &i);
-            if (e) ERR("%s", e);
-            r = o.as.l->items[i];
+            if (k.t == V_NUM && k.as.n == floor(k.as.n) &&
+                (k.as.n >= o.as.l->count || k.as.n < -(double)o.as.l->count)) {
+                /* 없는 자리는 nil (맵의 없는 키와 같다). 쓰기는 여전히 오류 */
+            } else {
+                const char *e = list_index(o.as.l, k, &i);
+                if (e) ERR("%s", e);
+                r = o.as.l->items[i];
+            }
         } else if (o.t == V_MAP) {
             if (!valid_key(k)) ERR("맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
             map_get(o.as.m, k, &r);                 /* 없는 키는 nil */
@@ -3120,21 +3131,31 @@ static bool n_len(int argc, Value *a, Value *out) {
 }
 /* ---------- 리스트와 맵의 메서드 ----------
  * 리스트와 맵은 연산자(+, -)가 아니라 메서드로만 바꾼다. 대상.이름(인자) 형태로만 부른다.
- *   xs.shift()          앞에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil)
- *   xs.pop()            뒤에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil)
+ * 같은 이름은 리스트와 맵에서 같은 일을 한다.
  *   xs.push(값)         뒤에 더하기. 값이 리스트면 그 원소들을 뒤에 잇는다
  *                       (리스트 자체를 원소 하나로 넣으려면 한 번 더 감싼다: xs.push([[1, 2]]))
- *   m.set(키, 값)       키:값 추가 (있는 키면 값을 바꾼다)
- *   m.remove(키)        키로 키:값 삭제.  m.remove([키, ...])는 여러 개 삭제. 없는 키와
- *                       키가 될 수 없는 값(nil 등)은 그냥 넘어간다
- *   m.add(맵)           맵을 추가 (같은 키는 뒤 맵의 값)
- *   m.sort()            키로 정렬
- *   m.sort_by_value()   값으로 정렬
- * shift, pop을 뺀 나머지는 바꾼 리스트/맵을 돌려주므로 이어 쓸 수 있다: m.set("a", 1).remove("b")
+ *   m.push(맵)          맵을 합친다 (같은 키는 뒤 맵의 값). 키:값 하나는 m[키] = 값으로 넣는다
+ *   xs.remove(값)       그 값과 같은 원소를 모두 뺀다.  xs.remove([값, ...])는 여러 값을 뺀다
+ *   m.remove(키)        키로 키:값 삭제.  m.remove([키, ...])는 여러 개 삭제
+ *                       없는 값/키, 키가 될 수 없는 값(nil 등)은 그냥 넘어간다
+ *   xs.sort()           값으로 정렬.  m.sort()는 키로 정렬
+ *   m.sort_by_value()   값으로 정렬 (리스트에서는 sort()와 같다)
+ *   xs.shift()          앞에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil). 리스트만
+ *   xs.pop()            뒤에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil). 리스트만
+ * shift, pop을 뺀 나머지는 바꾼 리스트/맵을 돌려주므로 이어 쓸 수 있다: m.push({a: 1}).remove("b")
  * 인자 개수는 컴파일할 때 검사한다. a[0]이 점 앞의 대상이다 */
 static bool n_push(int argc, Value *a, Value *out) {
     (void)argc;
-    if (a[0].t != V_LIST) return nerr("push(): 리스트에만 쓸 수 있습니다");
+    if (a[0].t == V_MAP) {                          /* 맵.push(맵): 맵을 합친다. 같은 키는 뒤 맵의 값 */
+        if (a[1].t != V_MAP) return nerr("push(): 맵에는 맵만 더할 수 있습니다. 키와 값 하나는 m[키] = 값으로 넣으세요");
+        Map *dst = a[0].as.m, *src = a[1].as.m;
+        if (dst != src)
+            for (int i = 0; i < src->count; i++)
+                if (src->entries[i].key.t != V_UNDEF) map_set(dst, src->entries[i].key, src->entries[i].val);
+        *out = a[0];
+        return true;
+    }
+    if (a[0].t != V_LIST) return nerr("push(): 리스트나 맵에만 쓸 수 있습니다");
     List *dst = a[0].as.l;
     if (a[1].t == V_LIST) {                         /* 리스트를 주면 그 원소들을 뒤에 잇는다 */
         List *src = a[1].as.l;
@@ -3164,30 +3185,27 @@ static bool n_shift(int argc, Value *a, Value *out) {
     l->count--;
     return true;
 }
-static bool n_add(int argc, Value *a, Value *out) {
-    (void)argc;
-    if (a[0].t == V_LIST) return nerr("add(): 맵에만 쓸 수 있습니다. 리스트는 xs.push(값)이나 xs.push(리스트)로 더하세요");
-    if (a[0].t != V_MAP) return nerr("add(): 맵에만 쓸 수 있습니다");
-    if (a[1].t != V_MAP) return nerr("add(): 맵에는 맵만 더할 수 있습니다. 키와 값 하나는 m.set(키, 값)으로 더하세요");
-    Map *dst = a[0].as.m, *src = a[1].as.m;
-    if (dst != src)
-        for (int i = 0; i < src->count; i++)
-            if (src->entries[i].key.t != V_UNDEF) map_set(dst, src->entries[i].key, src->entries[i].val);
-    *out = a[0];
-    return true;
-}
-static bool n_set(int argc, Value *a, Value *out) {
-    (void)argc;
-    if (a[0].t != V_MAP) return nerr("set(): 맵에만 쓸 수 있습니다");
-    if (!valid_key(a[1])) return nerr("set(): 맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
-    if (reserved_key_value(a[1])) return nerr("set(): " RESERVED_KEY_MSG, a[1].as.s->chars);
-    map_set(a[0].as.m, a[1], a[2]);
-    *out = a[0];
-    return true;
-}
 static bool n_remove(int argc, Value *a, Value *out) {
     (void)argc;
-    if (a[0].t != V_MAP) return nerr("remove(): 맵에만 쓸 수 있습니다");
+    if (a[0].t == V_LIST) {                         /* 리스트: 그 값과 같은 원소를 모두 뺀다 */
+        List *l = a[0].as.l;
+        int j = 0;
+        if (a[1].t == V_LIST && a[1].as.l == l) { l->count = 0; *out = a[0]; return true; }
+        for (int i = 0; i < l->count; i++) {
+            bool hit = false;
+            if (a[1].t == V_LIST) {                 /* 리스트를 주면 그 안의 값들을 모두 뺀다 */
+                List *vs = a[1].as.l;
+                for (int k = 0; k < vs->count && !hit; k++) hit = values_equal(l->items[i], vs->items[k]);
+            } else {
+                hit = values_equal(l->items[i], a[1]);
+            }
+            if (!hit) l->items[j++] = l->items[i];
+        }
+        l->count = j;
+        *out = a[0];
+        return true;
+    }
+    if (a[0].t != V_MAP) return nerr("remove(): 리스트나 맵에만 쓸 수 있습니다");
     if (a[1].t == V_LIST) {
         List *ks = a[1].as.l;
         for (int i = 0; i < ks->count; i++)             /* 키가 될 수 없는 값은 없는 키처럼 그냥 넘어간다 */
@@ -3227,11 +3245,22 @@ static void sort_entries(Entry *es, Entry *tmp, int n, bool by_val) {
     while (j < n) tmp[k++] = es[j++];
     memcpy(es, tmp, sizeof(Entry) * n);
 }
-/* 맵을 그 자리에서 정렬하고 그 맵을 돌려준다 */
+/* 리스트나 맵을 그 자리에서 정렬하고 그것을 돌려준다 */
 static bool sort_map(const char *fname, Value v, bool by_val, Value *out) {
-    if (v.t != V_MAP) return nerr("%s(): 맵에만 쓸 수 있습니다", fname);
-    Map *m = v.as.m;
     *out = v;
+    if (v.t == V_LIST) {                            /* 리스트는 언제나 값으로 정렬한다 */
+        List *l = v.as.l;
+        if (l->count < 2) return true;
+        Entry *es = malloc(sizeof(Entry) * l->count * 2);
+        if (!es) return nerr("%s(): 메모리가 부족합니다", fname);
+        for (int i = 0; i < l->count; i++) es[i] = (Entry){l->items[i], NIL_V};
+        sort_entries(es, es + l->count, l->count, false);
+        for (int i = 0; i < l->count; i++) l->items[i] = es[i].key;
+        free(es);
+        return true;
+    }
+    if (v.t != V_MAP) return nerr("%s(): 리스트나 맵에만 쓸 수 있습니다", fname);
+    Map *m = v.as.m;
     if (m->live < 2) return true;
     Entry *es = malloc(sizeof(Entry) * m->live * 2);
     if (!es) return nerr("%s(): 메모리가 부족합니다", fname);

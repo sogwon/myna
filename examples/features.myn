@@ -90,17 +90,19 @@ let 성적 = {국어: 90, ${과목}: 85, ${"기말 " + 과목}: 70}
 print(성적)
 print(성적[국어], 성적[${과목}])
 
-# ---- 리스트의 메서드: shift pop push ----
+# ---- 리스트의 메서드: shift pop push remove sort ----
 let 줄 = [1, 2, 3]
 print(줄.shift(), 줄.pop(), 줄)            # 앞에서 빼기, 뒤에서 빼기
 줄.push(5)                              # 뒤에 더하기
 줄.push([7, 8])                         # 뒤에 리스트 더하기
 print(줄)
+줄.push([5, 1]).remove(5)                # 값이 5인 원소를 모두 뺀다
+print(줄.sort(), 줄[9])                  # 값으로 정렬. 없는 자리는 nil
 
-# ---- 맵의 메서드: set remove add sort sort_by_value ----
+# ---- 맵의 메서드: push remove sort sort_by_value ----
 let 설정 = {색: "파랑", 크기: 10}
-설정.set("굵게", true)                   # 키:값 추가
-설정.add({크기: 20, 줄: 3, 칸: 4})        # 맵을 추가. 같은 키는 뒤 맵의 값
+설정[굵게] = true                        # 키:값 추가
+설정.push({크기: 20, 줄: 3, 칸: 4})       # 맵을 추가. 같은 키는 뒤 맵의 값
 print(설정)
 설정.remove("굵게")                       # 키로 삭제
 설정.remove(["줄", "칸", "없는키"])        # 리스트를 키로 삭제
