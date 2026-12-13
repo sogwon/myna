@@ -514,6 +514,43 @@ static void buf_value(Buf *b, Value v, bool quote, int depth) {
     }
 }
 
+/* ---------- 로그 파일 ----------
+ * 실행하는 동안 화면에 오간 것을 로그 파일에도 남긴다. 한 줄의 꼴은 "[날짜 시각] [종류] 내용":
+ *   [print]  print()가 출력한 줄
+ *   [input]  input()의 안내 글과 입력받은 글 ("안내 글 → 입력")
+ *   [error]  컴파일 오류와 실행 오류 (호출 경로 포함)
+ *   [log]    log(값, ...)로 직접 남긴 줄
+ * 로그 파일은 --log 경로 로 정하고, 정하지 않으면 스크립트 이름의 .myn을 .log로 바꾼 파일이다.
+ * 파일은 처음 쓸 때 열고, 실행할 때마다 뒤에 이어 쓴다. 열 수 없으면 한 번 알리고 기록을 끈다 */
+static char *log_path;
+static FILE *log_file;
+static bool log_off;
+static bool log_open(void) {
+    if (log_file) return true;
+    if (log_off || !log_path) return false;
+    log_file = fopen(log_path, "a");
+    if (!log_file) {
+        log_off = true;
+        fprintf(stderr, "로그 파일 '%s'을(를) 열 수 없어 기록하지 않습니다: %s\n", log_path, strerror(errno));
+        return false;
+    }
+    return true;
+}
+/* flush: 바로 파일에 쓴다 (오류, 입력, log()). print는 속도 때문에 모아서 쓴다 */
+static void log_line(const char *tag, const char *text, int len, bool flush) {
+    if (!log_open()) return;
+    static char stamp[32];
+    static time_t stamp_at = (time_t)-1;
+    time_t now = time(NULL);
+    if (now != stamp_at) {                          /* 같은 초 안에서는 시각 글자를 다시 만들지 않는다 */
+        stamp_at = now;
+        strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    }
+    while (len > 0 && text[len - 1] == '\n') len--;
+    fprintf(log_file, "[%s] [%s] %.*s\n", stamp, tag, len, text);
+    if (flush) fflush(log_file);
+}
+
 static void print_value(Value v) {
     if (v.t == V_STR) { fwrite(v.as.s->chars, 1, v.as.s->len, stdout); return; }
     Buf b = {0};
@@ -1336,10 +1373,14 @@ static Compiler *C;
 static void error_at(Token *t, const char *msg) {
     if (P.panic) return;
     P.panic = P.had_error = true;
-    fprintf(stderr, "[%d번째 줄] 오류", t->line);
-    if (t->type == T_EOF) fprintf(stderr, " (파일 끝)");
-    else if (t->type != T_ERROR) fprintf(stderr, " ('%.*s' 근처)", t->len, t->start);
-    fprintf(stderr, ": %s\n", msg);
+    char where[160] = "";
+    if (t->type == T_EOF) snprintf(where, sizeof where, " (파일 끝)");
+    else if (t->type != T_ERROR) snprintf(where, sizeof where, " ('%.*s' 근처)", t->len > 100 ? 100 : t->len, t->start);
+    char line[1024];
+    int n = snprintf(line, sizeof line, "[%d번째 줄] 오류%s: %s", t->line, where, msg);
+    if (n >= (int)sizeof line) n = (int)sizeof line - 1;
+    fprintf(stderr, "%s\n", line);
+    log_line("error", line, n, true);
 }
 static void error(const char *m) { error_at(&P.prev, m); }
 static void error_cur(const char *m) { error_at(&P.cur, m); }
@@ -2601,21 +2642,33 @@ static int nframes;
 static char nerr_msg[1024];      /* 내장 함수가 남긴 오류 메시지 */
 
 static void runtime_error(const char *fmt, ...) {
+    Buf b = {0};
+    char msg[2048];
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "실행 오류: ");
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
+    vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
+    buf_str(&b, "실행 오류: ");
+    buf_str(&b, msg);
+    buf_str(&b, "\n");
     /* 호출 경로가 길면 안쪽 10개와 바깥쪽 3개만 보여준다 */
     for (int i = nframes - 1, k = 0; i >= 0; i--, k++) {
-        if (nframes > 13 && k == 10) fprintf(stderr, "  ... (호출 %d개 생략)\n", nframes - 13);
+        char line[256];
+        if (nframes > 13 && k == 10) {
+            snprintf(line, sizeof line, "  ... (호출 %d개 생략)\n", nframes - 13);
+            buf_str(&b, line);
+        }
         if (nframes > 13 && k >= 10 && i >= 3) continue;
         Frame *f = &frames[i];
         int off = (int)(f->ip - f->fn->chunk.code) - 1;
         if (off < 0) off = 0;
-        fprintf(stderr, "  [%d번째 줄] %s\n", f->fn->chunk.lines[off], f->fn->name);
+        snprintf(line, sizeof line, "  [%d번째 줄] %s\n", f->fn->chunk.lines[off], f->fn->name);
+        buf_str(&b, line);
     }
+    fflush(stdout);                                 /* 오류보다 먼저 나온 출력이 앞에 보이게 */
+    fwrite(b.p, 1, b.len, stderr);
+    log_line("error", b.p, b.len, true);
+    free(b.p);
 }
 
 /* 리스트 인덱스 확인. 문제가 있으면 오류 메시지, 없으면 NULL. 음수는 뒤에서부터 센다. */
@@ -3043,11 +3096,15 @@ static bool run(Fn *script) {
     }
     CASE(OP_PRINT) {
         int n = READ8();
+        Buf line = {0};
         for (int i = n; i > 0; i--) {
-            print_value(sp[-i]);
-            if (i > 1) putchar(' ');
+            buf_value(&line, sp[-i], false, 0);
+            if (i > 1) buf_add(&line, " ", 1);
         }
+        if (line.len) fwrite(line.p, 1, line.len, stdout);
         putchar('\n');
+        log_line("print", line.p ? line.p : "", line.len, false);
+        free(line.p);
         sp -= n;
         PUSH(NIL_V);                            /* print(...)는 식이므로 결과 값 nil을 남긴다 */
         NEXT();
@@ -3423,6 +3480,14 @@ static bool n_input(int argc, Value *a, Value *out) {
         buf_add(&b, &ch, 1);
     }
     if (b.len && b.p[b.len - 1] == '\r') b.len--;
+    {                                               /* 로그: "안내 글 → 입력받은 글" */
+        Buf l = {0};
+        if (argc == 1) { buf_value(&l, a[0], false, 0); buf_str(&l, " "); }
+        buf_str(&l, "→ ");
+        buf_add(&l, b.p ? b.p : "", b.len);
+        log_line("input", l.p, l.len, true);
+        free(l.p);
+    }
     *out = STR_V(str_new(b.p ? b.p : "", b.len));
     free(b.p);
     return true;
@@ -3446,25 +3511,15 @@ static bool n_args(int argc, Value *a, Value *out) {
     return true;
 }
 
-/* log(값, ...): 로그 파일 끝에 "[날짜 시각] 값 값 ..." 한 줄을 덧붙인다.
- * 로그 파일은 --log 경로 로 정하고, 정하지 않으면 스크립트 이름의 .myn을 .log로 바꾼 파일이다 */
-static char *log_path;
-static FILE *log_file;
+/* log(값, ...): 로그 파일에 "[날짜 시각] [log] 값 값 ..." 한 줄을 남긴다. 화면에는 나오지 않는다 */
 static bool n_log(int argc, Value *a, Value *out) {
-    if (!log_file) {
-        log_file = fopen(log_path, "a");
-        if (!log_file) return nerr("log(): 로그 파일 '%s'을(를) 열 수 없습니다: %s", log_path, strerror(errno));
-    }
-    char stamp[32];
-    time_t now = time(NULL);
-    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    if (!log_open()) return nerr("log(): 로그 파일 '%s'을(를) 열 수 없습니다", log_path ? log_path : "");
     Buf b = {0};
     for (int i = 0; i < argc; i++) {
         if (i) buf_add(&b, " ", 1);
         buf_value(&b, a[i], false, 0);
     }
-    fprintf(log_file, "[%s] %.*s\n", stamp, b.len, b.p ? b.p : "");
-    fflush(log_file);                               /* 중간에 멈춰도 남도록 줄마다 바로 쓴다 */
+    log_line("log", b.p ? b.p : "", b.len, true);
     free(b.p);
     *out = NIL_V;
     return true;
