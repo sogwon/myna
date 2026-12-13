@@ -211,7 +211,15 @@ static void list_push(List *l, Value v) {
     l->items[l->count++] = v;
 }
 
-static bool values_equal(Value a, Value b) {
+/* 두 값이 같은지. 리스트와 맵은 내용을 비교한다:
+ *   리스트: 길이가 같고 같은 자리의 원소가 모두 같다
+ *   맵:     키가 같고 키마다 값이 같다 (넣은 순서는 따지지 않는다)
+ * 자기 자신을 담은 값처럼 끝없이 깊은 경우에는 같은 객체일 때만 같다고 본다 */
+#define EQ_DEPTH_MAX 200
+static bool map_get(Map *m, Value k, Value *out);
+static bool values_equal_d(Value a, Value b, int depth);
+static bool values_equal(Value a, Value b) { return values_equal_d(a, b, 0); }
+static bool values_equal_d(Value a, Value b, int depth) {
     if (a.t != b.t) return false;
     switch (a.t) {
     case V_NIL:    return true;
@@ -220,8 +228,26 @@ static bool values_equal(Value a, Value b) {
     case V_STR:    return a.as.s == b.as.s ||
                           (a.as.s->len == b.as.s->len && a.as.s->hash == b.as.s->hash &&
                            memcmp(a.as.s->chars, b.as.s->chars, a.as.s->len) == 0);
-    case V_LIST:   return a.as.l == b.as.l;       /* 리스트와 맵은 같은 객체일 때만 같다 */
-    case V_MAP:    return a.as.m == b.as.m;
+    case V_LIST: {
+        List *x = a.as.l, *y = b.as.l;
+        if (x == y) return true;
+        if (x->count != y->count || depth >= EQ_DEPTH_MAX) return false;
+        for (int i = 0; i < x->count; i++)
+            if (!values_equal_d(x->items[i], y->items[i], depth + 1)) return false;
+        return true;
+    }
+    case V_MAP: {
+        Map *x = a.as.m, *y = b.as.m;
+        if (x == y) return true;
+        if (x->live != y->live || depth >= EQ_DEPTH_MAX) return false;
+        for (int i = 0; i < x->count; i++) {
+            Value other;
+            if (x->entries[i].key.t == V_UNDEF) continue;
+            if (!map_get(y, x->entries[i].key, &other)) return false;
+            if (!values_equal_d(x->entries[i].val, other, depth + 1)) return false;
+        }
+        return true;
+    }
     case V_FN:     return a.as.f == b.as.f;
     case V_NATIVE: return a.as.nat == b.as.nat;
     default:       return false;
@@ -2673,7 +2699,15 @@ static bool run(Fn *script) {
             sp--;
             sp[-1] = STR_V(r);
         }
-        else ERR("'+'는 숫자끼리, 또는 문자열과 함께만 쓸 수 있습니다");
+        else if (a.t == V_LIST && b.t == V_LIST) {          /* 리스트 + 리스트 → 둘을 이은 새 리스트 */
+            SYNC();
+            List *r = list_new();
+            for (int i = 0; i < a.as.l->count; i++) list_push(r, a.as.l->items[i]);
+            for (int i = 0; i < b.as.l->count; i++) list_push(r, b.as.l->items[i]);
+            sp--;
+            sp[-1] = LIST_V(r);
+        }
+        else ERR("'+'는 숫자끼리, 리스트끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
     CASE(OP_SUB) ARITH(-); NEXT();
@@ -2720,7 +2754,7 @@ static bool run(Fn *script) {
         Value k = K[READ16()];
         if (TOP(0).t == V_NUM) sp[-1].as.n += k.as.n;
         else if (TOP(0).t == V_STR) { SYNC(); Str *r = concat(TOP(0), k); sp[-1] = STR_V(r); }
-        else ERR("'+'는 숫자끼리, 또는 문자열과 함께만 쓸 수 있습니다");
+        else ERR("'+'는 숫자끼리, 리스트끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
     CASE(OP_SUB_K) ARITH_K(-); NEXT();
