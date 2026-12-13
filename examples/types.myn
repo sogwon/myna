@@ -27,10 +27,10 @@ let 아무거나 = 1
 아무거나 = "문자열"
 print 아무거나
 
-# Claude Code가 본문을 대신하는 함수
-fn 요약(글: string) -> {제목: string, 핵심: [string]} by claude "글을 세 줄 이내 핵심으로 요약"
-fn 감정(리뷰: string) -> "긍정"|"부정"|"중립" by claude
-fn 번역(문장: string, 언어: string) -> string by claude {model: "sonnet"}
+# LLM이 본문을 대신하는 함수
+fn 요약(글: string) -> {제목: string, 핵심: [string]} by llm "글을 세 줄 이내 핵심으로 요약"
+fn 감정(리뷰: string) -> "긍정"|"부정"|"중립" by llm
+fn 번역(문장: string, 언어: string) -> string by llm {model: "sonnet"}
 
 let r = 요약("Myna는 C로 만든 작은 인터프리터 언어다. 바이트코드 VM과 GC가 있다.")
 print r.제목, len(r.핵심)

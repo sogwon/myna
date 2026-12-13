@@ -1,0 +1,17 @@
+# llm() 테스트: OpenAI 호환 API 백엔드 (test/mock_api.py로 실행)
+print llm("Myna를 한 문장으로 소개해줘")
+print llm("1부터 10까지의 합은?", "number")
+print llm("소수 개수는?", "int")
+print llm("이 리뷰의 감정은?", "긍정|부정|중립")
+let 사람 = llm("가상의 인물 하나", {이름: "string", 나이: "int", 취미: ["string"], 성향: "내향|외향"})
+print 사람, 사람.이름, type(사람.나이)
+
+# 요청이 제대로 만들어지는지 확인: 키, 모델, system, input
+print llm("ECHO", nil, {model: "다른모델", system: "짧게 답해", input: "긴 \"입력\"\n둘째 줄"})
+
+# response_format을 모르는 서버: 글로 적은 형식 안내만으로 다시 시도한다
+print llm("과일 이름 몇 개", ["string"], {model: "nofmt"})
+
+# 본문을 LLM이 대신하는 함수
+fn 감정(리뷰: string) -> "긍정"|"부정"|"중립" by llm
+print 감정("배송은 느렸지만 품질은 최고예요")

@@ -16,15 +16,16 @@
  *   - 마크-스윕 가비지 컬렉터 (문자열, 리스트, 맵)
  *   - 내장 함수: len push pop remove keys values str num type join split input
  *   - 합친 명령어: n - 1 → SUB_K, if n < 2 → JLT_K, x = ... → SET_*_POP
- *   - claude(프롬프트, 유형, 옵션): Claude Code를 불러 결과를 Myna 값으로 받기
+ *   - llm(프롬프트, 유형, 옵션): LLM을 불러 결과를 Myna 값으로 받기
  *   - to_json / from_json
  *
  * v0.3에서 추가된 것:
  *   - 선택적 유형 표기: let 나이: int = 29,  fn f(a: [string]) -> {이름: string} { }
  *     유형: int number string bool any list map fn, [T], {키: T}, "a"|"b", T?
  *     유형을 적은 변수·매개변수·반환값은 실행 중에 검사한다 (적지 않으면 예전과 같음)
- *   - fn 요약(글: string) -> {제목: string} by claude
- *     함수 본문 대신 Claude Code가 시그니처를 보고 결과를 만들어 준다
+ *   - fn 요약(글: string) -> {제목: string} by llm
+ *     함수 본문 대신 LLM이 시그니처를 보고 결과를 만들어 준다
+ *   - LLM 제공자 선택: Claude Code, OpenAI 호환 API(OpenAI, Gemini, OpenRouter, Ollama 등)
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -466,7 +467,7 @@ static Str *concat(Value a, Value b) {
 }
 
 /* ============================================================
- * 2.5 JSON 변환 (to_json / from_json / Claude Code 결과 읽기)
+ * 2.5 JSON 변환 (to_json / from_json / LLM 결과 읽기)
  * ============================================================ */
 static void buf_json_str(Buf *b, const char *s, int n) {
     buf_add(b, "\"", 1);
@@ -709,7 +710,7 @@ static bool json_decode(const char *s, int n, Value *out, const char **err) {
 }
 
 /* ============================================================
- * 2.6 유형 (변수 표기, 실행 시 검사, Claude 결과 형식에 함께 쓰인다)
+ * 2.6 유형 (변수 표기, 실행 시 검사, LLM 결과 형식에 함께 쓰인다)
  *
  * 유형은 Myna 값으로 표현한다:
  *   "int" "number" "string" "bool" "any" "list" "map" "fn"   기본 유형 (문자열)
@@ -854,7 +855,7 @@ static void type_to_str(Buf *b, Value spec) {
     buf_str(b, "?");
 }
 
-/* 유형 → JSON Schema (Claude Code에 결과 형식을 알려줄 때). 실패하면 오류 메시지 */
+/* 유형 → JSON Schema (LLM에 결과 형식을 알려줄 때). 실패하면 오류 메시지 */
 static const char *type_schema(Buf *b, Value spec, int depth) {
     static char msg[200];
     if (depth > 32) return "결과 유형이 너무 깊게 중첩되었습니다";
@@ -886,7 +887,7 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
         else if (strcmp(s, "list") == 0)   buf_str(b, "{\"type\":\"array\"}");
         else if (strcmp(s, "map") == 0)    buf_str(b, "{\"type\":\"object\"}");
         else if (strcmp(s, "any") == 0 || strcmp(s, "fn") == 0) {
-            return "Claude의 결과 유형에는 any와 fn을 쓸 수 없습니다";
+            return "LLM의 결과 유형에는 any와 fn을 쓸 수 없습니다";
         } else {
             snprintf(msg, sizeof msg, "알 수 없는 결과 유형입니다: \"%.40s\" (string, number, int, bool, \"a|b\", [유형], {키: 유형})", s);
             return msg;
@@ -939,8 +940,8 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
     return "결과 유형은 문자열(\"number\" 등), 리스트([유형]), 맵({키: 유형})으로 적어야 합니다";
 }
 
-/* by claude 함수가 부르는 내장 함수 (아래에서 정의) */
-static bool n_claude(int argc, Value *a, Value *out);
+/* by llm 함수가 부르는 내장 함수 (아래에서 정의) */
+static bool n_llm(int argc, Value *a, Value *out);
 static bool n_to_json(int argc, Value *a, Value *out);
 
 /* ============================================================
@@ -1831,12 +1832,12 @@ static void let_decl(void) {
     }
 }
 
-/* fn 이름(매개변수: 유형) -> 유형 by claude ["설명"] [{옵션}]
+/* fn 이름(매개변수: 유형) -> 유형 by llm ["설명"] [{옵션}]
  * 본문 대신 다음을 실행하는 코드를 만든다:
- *   return claude(<시그니처와 설명> + to_json({매개변수: 값, ...}), <반환 유형>, <옵션>)  */
-static void by_claude(Token fname) {
-    consume(T_IDENT, "by 뒤에는 claude가 와야 합니다");
-    if (P.prev.len != 6 || memcmp(P.prev.start, "claude", 6) != 0) error("지금은 by claude만 쓸 수 있습니다");
+ *   return llm(<시그니처와 설명> + to_json({매개변수: 값, ...}), <반환 유형>, <옵션>)  */
+static void by_llm(Token fname) {
+    consume(T_IDENT, "by 뒤에는 llm이 와야 합니다");
+    if (P.prev.len != 3 || memcmp(P.prev.start, "llm", 3) != 0) error("by 뒤에는 llm만 쓸 수 있습니다 (제공자는 옵션 {provider: \"...\"}으로 고릅니다)");
 
     Buf b = {0};
     buf_str(&b, "다음 함수가 실제로 실행된 것처럼 그 반환값을 만들어 주세요. "
@@ -1853,7 +1854,7 @@ static void by_claude(Token fname) {
     if (C->ret_type.t != V_UNDEF) {
         buf_add(&b, " -> ", 4);
         type_to_str(&b, C->ret_type);
-        Buf sb = {0};                          /* Claude가 돌려줄 수 있는 유형인지 미리 확인 */
+        Buf sb = {0};                          /* LLM이 돌려줄 수 있는 유형인지 미리 확인 */
         const char *e = type_schema(&sb, C->ret_type, 0);
         free(sb.p);
         if (e) error(e);
@@ -1865,7 +1866,7 @@ static void by_claude(Token fname) {
     }
     buf_str(&b, "\n인자(JSON): ");
 
-    emit_const(NATIVE_V(n_claude));
+    emit_const(NATIVE_V(n_llm));
     emit_const(STR_V(str_new(b.p, b.len)));
     free(b.p);
     emit_const(NATIVE_V(n_to_json));
@@ -1922,9 +1923,9 @@ static void fn_decl(void) {
     }
 
     if (match(T_BY)) {
-        by_claude(name);
+        by_llm(name);
     } else {
-        consume(T_LBRACE, "함수 본문은 '{'로 시작해야 합니다 (또는 by claude)");
+        consume(T_LBRACE, "함수 본문은 '{'로 시작해야 합니다 (또는 by llm)");
         block();
     }
     Fn *f = compiler_end();
@@ -2639,20 +2640,28 @@ static bool n_from_json(int argc, Value *a, Value *out) {
     return true;
 }
 
-/* ---------- Claude Code 연동 ----------
- * claude(프롬프트)                 → 답을 문자열로
- * claude(프롬프트, 유형)           → 유형에 맞는 Myna 값으로
- * claude(프롬프트, 유형, 옵션)
+/* ---------- LLM 연동 ----------
+ * llm(프롬프트)                 → 답을 문자열로
+ * llm(프롬프트, 유형)           → 유형에 맞는 Myna 값으로
+ * llm(프롬프트, 유형, 옵션)
  *
  * 유형:  "string" "number" "int" "bool"
  *        "긍정|부정|중립"          (셋 중 하나인 문자열)
  *        ["string"]               (문자열 리스트)
  *        {이름: "string", 나이: "int"}   (이 키들을 가진 맵)
- * 옵션:  model, system, tools(리스트), dir, input, permission, bare
+ * 옵션:  provider, model, system, input
+ *        claude 전용: tools(리스트), dir, permission, bare
  *
- * 내부에서는 claude -p --output-format json --json-schema ... 를 실행한다.
- * 셸을 거치지 않으므로 프롬프트에 어떤 글자가 있어도 안전하다.
- * 실행 파일은 환경 변수 MYNA_CLAUDE로 바꿀 수 있다 (기본: claude). */
+ * 제공자(provider 옵션 또는 환경 변수 MYNA_LLM):
+ *   claude       Claude Code를 헤드리스로 실행 (기본값). 실행 파일: MYNA_CLAUDE
+ *   openai       OpenAI API              키: OPENAI_API_KEY
+ *   gemini       Gemini API (OpenAI 호환) 키: GEMINI_API_KEY
+ *   openrouter   OpenRouter              키: OPENROUTER_API_KEY
+ *   ollama       로컬 Ollama (http://localhost:11434)
+ *   api          그 밖의 OpenAI 호환 서버. 주소: MYNA_LLM_URL, 키: MYNA_LLM_KEY(없어도 됨)
+ * 모델은 옵션 model이나 환경 변수 MYNA_LLM_MODEL로 정한다 (claude는 생략 가능).
+ *
+ * 어느 쪽이든 셸을 거치지 않고 실행하므로 프롬프트에 어떤 글자가 있어도 안전하다. */
 
 /* 객체를 만들지 않고 문자열 키로 맵 찾기 */
 static bool map_get_cstr(Map *m, const char *key, Value *out) {
@@ -2745,32 +2754,71 @@ static const char *spawn_capture(char **argv, const char *dir, const char *in, i
     return NULL;
 }
 
-static bool n_claude(int argc, Value *a, Value *out) {
-    if (argc < 1 || argc > 3) return nerr("claude(): claude(프롬프트, [유형], [옵션]) 형태로 써야 합니다");
-    if (a[0].t != V_STR) return nerr("claude(): 프롬프트는 문자열이어야 합니다");
-    if (a[0].as.s->len > 100000) return nerr("claude(): 프롬프트가 너무 깁니다. 긴 내용은 옵션 input으로 넘기세요");
-    Value spec = argc >= 2 ? a[1] : NIL_V;
-    bool text_mode = spec.t == V_NIL || (spec.t == V_STR && strcmp(spec.as.s->chars, "string") == 0);
-    Map *opt = NULL;
-    if (argc == 3) {
-        if (a[2].t != V_MAP) return nerr("claude(): 옵션은 맵이어야 합니다 (예: {model: \"sonnet\"})");
-        opt = a[2].as.m;
+/* 유형을 지정한 호출의 결과 확인. v는 {"value": 결과} 또는 결과 그 자체 */
+static bool llm_typed(Value v, Value spec, Value *out) {
+    Value inner;
+    if (v.t == V_MAP && map_get_cstr(v.as.m, "value", &inner)) {
+        if (type_matches(inner, spec)) { *out = inner; return true; }
+        if (!type_matches(v, spec)) v = inner;      /* 오류 메시지에는 알맹이를 보여 준다 */
     }
+    if (type_matches(v, spec)) { *out = v; return true; }
+    Buf jb = {0};
+    buf_json(&jb, v, 0);
+    nerr("llm(): 받은 결과가 지정한 유형과 맞지 않습니다: %.400s", jb.p ? jb.p : "");
+    free(jb.p);
+    return false;
+}
 
+/* llm()의 옵션 맵을 읽은 결과 */
+typedef struct {
+    const char *provider, *model, *system, *dir, *permission, *input;
+    int input_len;
+    bool bare;
+    List *tools;
+    const char *cli_only;            /* claude 백엔드 전용 옵션을 썼으면 그 이름 */
+} LlmOpt;
+
+static bool llm_options(Map *m, LlmOpt *o) {
+    for (int i = 0; i < m->count; i++) {
+        Entry *en = &m->entries[i];
+        if (en->key.t == V_UNDEF) continue;
+        if (en->key.t != V_STR) return nerr("llm(): 옵션 이름은 문자열이어야 합니다");
+        const char *k = en->key.as.s->chars;
+        Value v = en->val;
+        if (strcmp(k, "bare") == 0) {
+            if (v.t != V_BOOL) return nerr("llm(): 옵션 bare는 true/false여야 합니다");
+            o->bare = v.as.b;
+            o->cli_only = k;
+            continue;
+        }
+        if (strcmp(k, "tools") == 0) {
+            if (v.t != V_LIST) return nerr("llm(): 옵션 tools는 [\"Read\", \"Grep\"] 같은 리스트여야 합니다");
+            for (int t = 0; t < v.as.l->count; t++)
+                if (v.as.l->items[t].t != V_STR) return nerr("llm(): tools 안에는 도구 이름 문자열만 넣을 수 있습니다");
+            o->tools = v.as.l;
+            o->cli_only = k;
+            continue;
+        }
+        if (v.t != V_STR) return nerr("llm(): 옵션 %s는 문자열이어야 합니다", k);
+        const char *sv = v.as.s->chars;
+        if (strcmp(k, "provider") == 0)        o->provider = sv;
+        else if (strcmp(k, "model") == 0)      o->model = sv;
+        else if (strcmp(k, "system") == 0)     o->system = sv;
+        else if (strcmp(k, "input") == 0)      { o->input = sv; o->input_len = v.as.s->len; }
+        else if (strcmp(k, "permission") == 0) { o->permission = sv; o->cli_only = k; }
+        else if (strcmp(k, "dir") == 0)        { o->dir = sv; o->cli_only = k; }
+        else return nerr("llm(): 알 수 없는 옵션 '%s' (provider, model, system, input / claude 전용: tools, dir, permission, bare)", k);
+    }
+    return true;
+}
+
+/* ----- 백엔드 1: Claude Code (claude -p --output-format json --json-schema ...) ----- */
+static bool llm_claude(Str *prompt, Value spec, bool text_mode, const char *schema, LlmOpt *o, Value *out) {
+    if (prompt->len > 100000) return nerr("llm(): 프롬프트가 너무 깁니다. 긴 내용은 옵션 input으로 넘기세요");
     bool ok = false;
-    Buf schema = {0}, tools = {0}, so = {0}, se = {0};
+    Buf tools = {0}, so = {0}, se = {0};
     Args args = {0};
     char *exe_abs = NULL;
-    const char *dir = NULL, *input = NULL;
-    int input_len = 0;
-
-    /* 결과 유형은 {"value": 유형} 객체로 감싸서 넘긴다 (최상위는 객체여야 하므로) */
-    if (!text_mode) {
-        buf_str(&schema, "{\"type\":\"object\",\"properties\":{\"value\":");
-        const char *e = type_schema(&schema, spec, 0);
-        if (e) { nerr("claude(): %s", e); goto done; }
-        buf_str(&schema, "},\"required\":[\"value\"],\"additionalProperties\":false}");
-    }
 
     const char *exe = getenv("MYNA_CLAUDE");
     if (!exe || !*exe) exe = "claude";
@@ -2784,50 +2832,27 @@ static bool n_claude(int argc, Value *a, Value *out) {
     args_add(&args, "--output-format");
     args_add(&args, "json");
     args_add(&args, "--no-session-persistence");
-    if (!text_mode) { args_add(&args, "--json-schema"); args_add(&args, schema.p); }
-
-    if (opt) {
-        for (int i = 0; i < opt->count; i++) {
-            Entry *en = &opt->entries[i];
-            if (en->key.t == V_UNDEF) continue;
-            if (en->key.t != V_STR) { nerr("claude(): 옵션 이름은 문자열이어야 합니다"); goto done; }
-            const char *k = en->key.as.s->chars;
-            Value v = en->val;
-            if (strcmp(k, "bare") == 0) {
-                if (v.t != V_BOOL) { nerr("claude(): 옵션 bare는 true/false여야 합니다"); goto done; }
-                if (v.as.b) args_add(&args, "--bare");
-                continue;
-            }
-            if (strcmp(k, "tools") == 0) {
-                if (v.t != V_LIST) { nerr("claude(): 옵션 tools는 [\"Read\", \"Grep\"] 같은 리스트여야 합니다"); goto done; }
-                for (int t = 0; t < v.as.l->count; t++) {
-                    Value tv = v.as.l->items[t];
-                    if (tv.t != V_STR) { nerr("claude(): tools 안에는 도구 이름 문자열만 넣을 수 있습니다"); goto done; }
-                    if (t) buf_add(&tools, ",", 1);
-                    buf_add(&tools, tv.as.s->chars, tv.as.s->len);
-                }
-                if (tools.len) { args_add(&args, "--allowedTools"); args_add(&args, tools.p); }
-                continue;
-            }
-            if (v.t != V_STR) { nerr("claude(): 옵션 %s는 문자열이어야 합니다", k); goto done; }
-            const char *sv = v.as.s->chars;
-            if (strcmp(k, "model") == 0)           { args_add(&args, "--model"); args_add(&args, sv); }
-            else if (strcmp(k, "system") == 0)     { args_add(&args, "--append-system-prompt"); args_add(&args, sv); }
-            else if (strcmp(k, "permission") == 0) { args_add(&args, "--permission-mode"); args_add(&args, sv); }
-            else if (strcmp(k, "dir") == 0)        dir = sv;
-            else if (strcmp(k, "input") == 0)      { input = sv; input_len = v.as.s->len; }
-            else {
-                nerr("claude(): 알 수 없는 옵션 '%s' (model, system, tools, dir, input, permission, bare)", k);
-                goto done;
-            }
+    /* 결과 유형은 {"value": 유형} 객체로 감싸서 넘긴다 (최상위는 객체여야 하므로) */
+    if (!text_mode) { args_add(&args, "--json-schema"); args_add(&args, schema); }
+    if (o->bare) args_add(&args, "--bare");
+    if (o->tools) {
+        for (int t = 0; t < o->tools->count; t++) {
+            Str *ts = o->tools->items[t].as.s;
+            if (t) buf_add(&tools, ",", 1);
+            buf_add(&tools, ts->chars, ts->len);
         }
+        if (tools.len) { args_add(&args, "--allowedTools"); args_add(&args, tools.p); }
     }
+    const char *model = o->model ? o->model : getenv("MYNA_LLM_MODEL");
+    if (model && *model)  { args_add(&args, "--model"); args_add(&args, model); }
+    if (o->system)        { args_add(&args, "--append-system-prompt"); args_add(&args, o->system); }
+    if (o->permission)    { args_add(&args, "--permission-mode"); args_add(&args, o->permission); }
     args_add(&args, "--");                      /* 프롬프트가 '-'로 시작해도 옵션으로 오인하지 않게 */
-    args_add(&args, a[0].as.s->chars);
+    args_add(&args, prompt->chars);
 
     int status = 0;
-    const char *e = spawn_capture(args.v, dir, input, input_len, &so, &se, &status);
-    if (e) { nerr("claude(): %s", e); goto done; }
+    const char *e = spawn_capture(args.v, o->dir, o->input, o->input_len, &so, &se, &status);
+    if (e) { nerr("llm(): %s", e); goto done; }
 
     Value res;
     const char *je;
@@ -2835,57 +2860,264 @@ static bool n_claude(int argc, Value *a, Value *out) {
         while (se.len && (se.p[se.len - 1] == '\n' || se.p[se.len - 1] == '\r')) se.p[--se.len] = '\0';
         while (so.len && (so.p[so.len - 1] == '\n' || so.p[so.len - 1] == '\r')) so.p[--so.len] = '\0';
         if (status == 127 || status == 126)
-            nerr("claude(): %.300s — Claude Code 설치 여부나 MYNA_CLAUDE 환경 변수를 확인하세요",
-                 se.len ? se.p : exe);
+            nerr("llm(): %.300s — Claude Code 설치 여부나 MYNA_CLAUDE 환경 변수를 확인하세요. "
+                 "다른 LLM을 쓰려면 MYNA_LLM을 설정하세요", se.len ? se.p : exe);
         else
-            nerr("claude(): Claude Code가 알 수 없는 출력을 냈습니다 (종료 코드 %d): %.300s",
+            nerr("llm(): Claude Code가 알 수 없는 출력을 냈습니다 (종료 코드 %d): %.300s",
                  status, se.len ? se.p : (so.p ? so.p : ""));
         goto done;
     }
-    if (res.t != V_MAP) { nerr("claude(): Claude Code의 출력 형식이 예상과 다릅니다"); goto done; }
+    if (res.t != V_MAP) { nerr("llm(): Claude Code의 출력 형식이 예상과 다릅니다"); goto done; }
     tmp_push(res);                              /* 아래에서 객체를 만들 수 있으므로 보호 */
 
     Value is_err = NIL_V, result = NIL_V, structured;
     map_get_cstr(res.as.m, "is_error", &is_err);
     map_get_cstr(res.as.m, "result", &result);
     if ((is_err.t == V_BOOL && is_err.as.b) || status != 0) {
-        nerr("claude(): Claude Code 오류: %.600s",
+        nerr("llm(): Claude Code 오류: %.600s",
              result.t == V_STR ? result.as.s->chars : (se.len ? se.p : "알 수 없는 오류"));
-        tmp_pop();
-        goto done;
-    }
-    if (text_mode) {
-        if (result.t != V_STR) { nerr("claude(): 답이 비어 있습니다"); tmp_pop(); goto done; }
-        *out = result;
+    } else if (text_mode) {
+        if (result.t != V_STR) nerr("llm(): 답이 비어 있습니다");
+        else { *out = result; ok = true; }
+    } else if (!map_get_cstr(res.as.m, "structured_output", &structured) || structured.t != V_MAP) {
+        nerr("llm(): 모델이 지정한 형식으로 답하지 않았습니다. 받은 답: %.400s",
+             result.t == V_STR ? result.as.s->chars : "(없음)");
     } else {
-        Value v;
-        if (!map_get_cstr(res.as.m, "structured_output", &structured) || structured.t != V_MAP ||
-            !map_get_cstr(structured.as.m, "value", &v)) {
-            nerr("claude(): Claude가 지정한 형식으로 답하지 않았습니다. 받은 답: %.400s",
-                 result.t == V_STR ? result.as.s->chars : "(없음)");
-            tmp_pop();
-            goto done;
-        }
-        if (!type_matches(v, spec)) {
-            Buf jb = {0};
-            buf_json(&jb, v, 0);
-            nerr("claude(): 받은 결과가 지정한 유형과 맞지 않습니다: %.400s", jb.p ? jb.p : "");
-            free(jb.p);
-            tmp_pop();
-            goto done;
-        }
-        *out = v;
+        ok = llm_typed(structured, spec, out);
     }
     tmp_pop();
-    ok = true;
 
 done:
-    free(schema.p);
     free(tools.p);
     free(so.p);
     free(se.p);
     free(args.v);
     free(exe_abs);
+    return ok;
+}
+
+/* ----- 백엔드 2: OpenAI 호환 API (POST {주소}/chat/completions) -----
+ * HTTPS는 curl에 맡긴다. 주소와 키는 명령줄이 아니라 curl 설정(표준 입력)으로 넘겨서
+ * 다른 프로세스 목록에 키가 드러나지 않게 한다. */
+typedef struct { const char *name, *url, *keyenv; } Provider;
+static const Provider providers[] = {
+    {"openai",     "https://api.openai.com/v1",                               "OPENAI_API_KEY"},
+    {"gemini",     "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"},
+    {"openrouter", "https://openrouter.ai/api/v1",                            "OPENROUTER_API_KEY"},
+    {"ollama",     "http://localhost:11434/v1",                               NULL},
+    {"api",        NULL,                                                      "MYNA_LLM_KEY"},   /* 주소: MYNA_LLM_URL */
+};
+
+/* curl 설정 한 줄:  이름 = "a + b" */
+static void cfg_line(Buf *b, const char *name, const char *a, const char *z) {
+    buf_str(b, name);
+    buf_str(b, " = \"");
+    for (int k = 0; k < 2; k++)
+        for (const char *p = k ? z : a; *p; p++) {
+            if (*p == '"' || *p == '\\') buf_add(b, "\\", 1);
+            buf_add(b, p, 1);
+        }
+    buf_str(b, "\"\n");
+}
+static bool has_ctl(const char *s) {
+    for (; *s; s++) if ((unsigned char)*s < 0x20) return true;
+    return false;
+}
+
+/* JSON을 POST하고 응답 본문을 out에, HTTP 상태 코드를 *code에 담는다 */
+static bool http_post_json(const char *url, const char *key, Buf *body, Buf *out, int *code) {
+    char path[] = "/tmp/myna-body-XXXXXX";      /* 본문은 길 수 있으므로 임시 파일로 */
+    int fd = mkstemp(path);
+    if (fd < 0) return nerr("llm(): 임시 파일을 만들 수 없습니다");
+    bool wrote = true;
+    for (int done = 0; done < body->len;) {
+        ssize_t w = write(fd, body->p + done, body->len - done);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) { wrote = false; break; }
+        done += (int)w;
+    }
+    close(fd);
+    if (!wrote) { unlink(path); return nerr("llm(): 임시 파일에 쓸 수 없습니다"); }
+
+    Buf cfg = {0}, se = {0};
+    cfg_line(&cfg, "url", url, "");
+    cfg_line(&cfg, "header", "Content-Type: application/json", "");
+    if (key) cfg_line(&cfg, "header", "Authorization: Bearer ", key);
+    cfg_line(&cfg, "data-binary", "@", path);
+    char *argv[] = {"curl", "-sS", "-K", "-", "-w", "\\n%{http_code}", NULL};
+    int status = 0;
+    const char *e = spawn_capture(argv, NULL, cfg.p, cfg.len, out, &se, &status);
+    unlink(path);
+
+    bool ok = false;
+    while (se.len && (se.p[se.len - 1] == '\n' || se.p[se.len - 1] == '\r')) se.p[--se.len] = '\0';
+    if (e) nerr("llm(): %s", e);
+    else if (status == 127 || status == 126) nerr("llm(): curl을 실행할 수 없습니다. API 백엔드에는 curl이 필요합니다");
+    else if (status != 0) nerr("llm(): API에 연결하지 못했습니다 (%.200s): %.300s", url, se.len ? se.p : "");
+    else {
+        int i = out->len;                       /* 마지막 줄이 상태 코드 */
+        while (i > 0 && out->p[i - 1] != '\n') i--;
+        *code = out->p ? atoi(out->p + i) : 0;
+        out->len = i > 0 ? i - 1 : 0;
+        if (out->p) out->p[out->len] = '\0';
+        ok = true;
+    }
+    free(cfg.p);
+    free(se.p);
+    return ok;
+}
+
+/* 모델이 쓴 글에서 JSON 꺼내기: 그대로 읽어 보고, 안 되면 코드 블록 표시나 앞뒤 말을 걷어낸다 */
+static bool llm_parse_json(const char *s, int n, Value *out) {
+    const char *e;
+    if (json_decode(s, n, out, &e)) return true;
+    int a = 0, z = n;
+    while (a < z && s[a] != '{' && s[a] != '[') a++;
+    while (z > a && s[z - 1] != '}' && s[z - 1] != ']') z--;
+    return z > a && json_decode(s + a, z - a, out, &e);
+}
+
+static bool llm_api(const Provider *pv, Str *prompt, Value spec, bool text_mode, const char *schema, LlmOpt *o, Value *out) {
+    if (o->cli_only)
+        return nerr("llm(): 옵션 %s는 provider가 claude일 때만 쓸 수 있습니다 (지금: %s)", o->cli_only, pv->name);
+    const char *base = pv->url ? pv->url : getenv("MYNA_LLM_URL");
+    if (!base || !*base)
+        return nerr("llm(): API 주소가 없습니다. 환경 변수 MYNA_LLM_URL을 설정하세요 (예: http://localhost:8080/v1)");
+    const char *key = pv->keyenv ? getenv(pv->keyenv) : NULL;
+    if (key && !*key) key = NULL;
+    if (!key && pv->keyenv && pv->url)
+        return nerr("llm(): API 키가 없습니다. 환경 변수 %s를 설정하세요", pv->keyenv);
+    const char *model = o->model ? o->model : getenv("MYNA_LLM_MODEL");
+    if (!model || !*model)
+        return nerr("llm(): 모델이 정해지지 않았습니다. 옵션 {model: \"...\"}이나 환경 변수 MYNA_LLM_MODEL로 지정하세요");
+    if (has_ctl(base) || (key && has_ctl(key)))
+        return nerr("llm(): API 주소나 키에 줄바꿈 같은 제어 문자가 있습니다");
+
+    bool ok = false, pushed = false;
+    Buf url = {0}, user = {0}, body = {0}, so = {0};
+    int code = 0;
+
+    int blen = (int)strlen(base);
+    while (blen > 0 && base[blen - 1] == '/') blen--;
+    buf_add(&url, base, blen);
+    buf_str(&url, "/chat/completions");
+
+    /* 사용자 메시지: 프롬프트 + input + (유형이 있으면) 답 형식 안내.
+     * 형식 안내를 글로도 적어 두면 response_format을 모르는 서버에서도 통한다. */
+    buf_add(&user, prompt->chars, prompt->len);
+    if (o->input) { buf_str(&user, "\n\n"); buf_add(&user, o->input, o->input_len); }
+    if (!text_mode) {
+        buf_str(&user, "\n\n답은 아래 JSON Schema에 맞는 JSON 객체 하나로만 하세요. "
+                       "설명이나 코드 블록 표시는 붙이지 마세요.\nJSON Schema: ");
+        buf_str(&user, schema);
+    }
+
+    for (int attempt = 0;; attempt++) {
+        bool fmt = !text_mode && attempt == 0;
+        body.len = 0;
+        so.len = 0;
+        buf_str(&body, "{\"model\":");
+        buf_json_str(&body, model, (int)strlen(model));
+        buf_str(&body, ",\"messages\":[");
+        if (o->system) {
+            buf_str(&body, "{\"role\":\"system\",\"content\":");
+            buf_json_str(&body, o->system, (int)strlen(o->system));
+            buf_str(&body, "},");
+        }
+        buf_str(&body, "{\"role\":\"user\",\"content\":");
+        buf_json_str(&body, user.p, user.len);
+        buf_str(&body, "}]");
+        if (fmt) {
+            buf_str(&body, ",\"response_format\":{\"type\":\"json_schema\",\"json_schema\":"
+                           "{\"name\":\"result\",\"strict\":true,\"schema\":");
+            buf_str(&body, schema);
+            buf_str(&body, "}}");
+        }
+        buf_add(&body, "}", 1);
+        if (!http_post_json(url.p, key, &body, &so, &code)) goto done;
+        /* response_format을 받아들이지 않는 서버면 글로 적은 형식 안내만으로 한 번 더 */
+        if (fmt && (code == 400 || code == 422)) continue;
+        break;
+    }
+
+    Value res;
+    const char *je;
+    if (so.len == 0 || !json_decode(so.p, so.len, &res, &je) || res.t != V_MAP) {
+        nerr("llm(): API가 알 수 없는 응답을 보냈습니다 (HTTP %d): %.300s", code, so.len ? so.p : "");
+        goto done;
+    }
+    tmp_push(res);                              /* 아래에서 객체를 만들 수 있으므로 보호 */
+    pushed = true;
+
+    Value err, choices, msg, content = NIL_V;
+    if (map_get_cstr(res.as.m, "error", &err) && err.t != V_NIL) {
+        Value em = err;
+        if (err.t == V_MAP && !map_get_cstr(err.as.m, "message", &em)) em = NIL_V;
+        nerr("llm(): API 오류 (HTTP %d): %.600s", code, em.t == V_STR ? em.as.s->chars : "알 수 없는 오류");
+        goto done;
+    }
+    if (code >= 400) { nerr("llm(): API 오류 (HTTP %d): %.300s", code, so.p); goto done; }
+    if (map_get_cstr(res.as.m, "choices", &choices) && choices.t == V_LIST && choices.as.l->count > 0 &&
+        choices.as.l->items[0].t == V_MAP &&
+        map_get_cstr(choices.as.l->items[0].as.m, "message", &msg) && msg.t == V_MAP)
+        map_get_cstr(msg.as.m, "content", &content);
+    if (content.t != V_STR) { nerr("llm(): 답이 비어 있습니다"); goto done; }
+    if (text_mode) { *out = content; ok = true; goto done; }
+
+    Value v;
+    if (!llm_parse_json(content.as.s->chars, content.as.s->len, &v)) {
+        nerr("llm(): 모델이 지정한 형식(JSON)으로 답하지 않았습니다. 받은 답: %.400s", content.as.s->chars);
+        goto done;
+    }
+    ok = llm_typed(v, spec, out);
+
+done:
+    if (pushed) tmp_pop();
+    free(url.p);
+    free(user.p);
+    free(body.p);
+    free(so.p);
+    return ok;
+}
+
+static bool n_llm(int argc, Value *a, Value *out) {
+    if (argc < 1 || argc > 3) return nerr("llm(): llm(프롬프트, [유형], [옵션]) 형태로 써야 합니다");
+    if (a[0].t != V_STR) return nerr("llm(): 프롬프트는 문자열이어야 합니다");
+    Value spec = argc >= 2 ? a[1] : NIL_V;
+    bool text_mode = spec.t == V_NIL || (spec.t == V_STR && strcmp(spec.as.s->chars, "string") == 0);
+    LlmOpt o = {0};
+    if (argc == 3) {
+        if (a[2].t != V_MAP) return nerr("llm(): 옵션은 맵이어야 합니다 (예: {model: \"sonnet\"})");
+        if (!llm_options(a[2].as.m, &o)) return false;
+    }
+
+    /* 결과 유형은 {"value": 유형} 객체로 감싼다 (최상위는 객체여야 하므로) */
+    Buf schema = {0};
+    if (!text_mode) {
+        buf_str(&schema, "{\"type\":\"object\",\"properties\":{\"value\":");
+        const char *e = type_schema(&schema, spec, 0);
+        if (e) { free(schema.p); return nerr("llm(): %s", e); }
+        buf_str(&schema, "},\"required\":[\"value\"],\"additionalProperties\":false}");
+    }
+
+    /* 제공자: 옵션 provider → 환경 변수 MYNA_LLM → (MYNA_LLM_URL이 있으면 api, 없으면 claude) */
+    const char *name = o.provider;
+    if (!name || !*name) name = getenv("MYNA_LLM");
+    if (!name || !*name) {
+        const char *u = getenv("MYNA_LLM_URL");
+        name = (u && *u) ? "api" : "claude";
+    }
+    bool ok;
+    if (strcmp(name, "claude") == 0) {
+        ok = llm_claude(a[0].as.s, spec, text_mode, schema.p, &o, out);
+    } else {
+        const Provider *pv = NULL;
+        for (size_t i = 0; i < sizeof providers / sizeof providers[0]; i++)
+            if (strcmp(providers[i].name, name) == 0) pv = &providers[i];
+        if (pv) ok = llm_api(pv, a[0].as.s, spec, text_mode, schema.p, &o, out);
+        else ok = nerr("llm(): 알 수 없는 제공자 '%.40s' (claude, openai, gemini, openrouter, ollama, api)", name);
+    }
+    free(schema.p);
     return ok;
 }
 
@@ -2922,7 +3154,7 @@ int main(int argc, char **argv) {
         {"push", n_push}, {"pop", n_pop}, {"remove", n_remove}, {"keys", n_keys},
         {"values", n_values}, {"str", n_str}, {"num", n_num}, {"type", n_type},
         {"join", n_join}, {"split", n_split}, {"input", n_input},
-        {"to_json", n_to_json}, {"from_json", n_from_json}, {"claude", n_claude},
+        {"to_json", n_to_json}, {"from_json", n_from_json}, {"llm", n_llm},
     };
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);
 
