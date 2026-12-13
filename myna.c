@@ -29,7 +29,8 @@
  *       let n = ask(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
  *   - free 이름: 변수를 명시적으로 해제한다 (값은 다음 GC 때 회수)
  *   - 호출은 반드시 괄호를 붙인다: print(값, ...), ask(), ask(이름)
- *   - 맵의 값은 m["이름"], m[키변수]로만 읽고 쓴다 (m.이름 표기는 없앰)
+ *   - 대괄호 안에는 이름, 숫자, ${식}만 적는다: m[이름], xs[0], m[${변수}], xs[${i + 1}]
+ *     (m.이름과 m["이름"] 표기는 없앰)
  *   - 문자열 안의 ${식}은 그 자리에 식의 값을 넣는다: "합: ${x}"
  *   - 맵의 키는 따옴표 없이 적는다: {이름: 값}. 변수의 값을 키로 쓰려면 {${변수}: 값}
  *
@@ -1330,7 +1331,7 @@ static char *unescape(Token t, int *len);
  * 키는 따옴표 없이 이름으로 적고({이름: 값}), 변수의 값이나 이름으로 적을 수 없는 키는 ${식}으로 적는다 */
 static bool bad_key(void) {
     if (check(T_STRING)) {
-        error_cur("맵의 키에는 따옴표를 쓰지 않습니다. {이름: 값}으로 적고, 변수의 값을 키로 쓰려면 {${변수}: 값}으로 적으세요");
+        error_cur("맵의 키에는 따옴표를 쓰지 않습니다. {이름: 값}, m[이름]으로 적고, 변수의 값을 키로 쓰려면 ${변수}로 적으세요");
         return true;
     }
     if (!check(T_IDENT) && !check(T_NUMBER) && is_reserved_word(P.cur.start, P.cur.len)) {
@@ -1775,17 +1776,50 @@ static void finish_index(bool can_assign) {
     }
 }
 
+/* 키 하나를 읽어 스택에 올리는 코드를 만든다. 맵을 만들 때({키: 값})와 대괄호 안(m[키], xs[0])에서 같이 쓴다.
+ *   이름      그 글자가 키             m[이름]
+ *   숫자      그 숫자가 키(인덱스)      xs[0], xs[-1]
+ *   ${식}     식의 값이 키             m[${변수}], xs[${i + 1}]
+ * 따옴표를 붙인 키와 예약어는 쓸 수 없다. 읽지 못했으면 false */
+static bool key_expr(void) {
+    if (bad_key()) return false;
+    if (match(T_IDENT)) {
+        emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
+    } else if (match(T_INTERP)) {
+        expression();
+        consume(T_RBRACE, "${식}은 '}'로 닫아야 합니다");
+    } else if (check(T_NUMBER) || check(T_MINUS)) {
+        bool neg = match(T_MINUS);
+        consume(T_NUMBER, "'-' 뒤에는 숫자가 와야 합니다. 식의 값을 쓰려면 ${식}으로 적으세요");
+        if (P.panic) return false;
+        char buf[64];
+        int n = P.prev.len < 63 ? P.prev.len : 63;
+        memcpy(buf, P.prev.start, n);
+        buf[n] = '\0';
+        double v = strtod(buf, NULL);
+        emit_const(NUM_V(neg ? -v : v));
+    } else {
+        error_cur("키는 이름(m[이름]), 숫자(xs[0]), ${식}(m[${변수}], xs[${i + 1}]) 중 하나로 적습니다");
+        return false;
+    }
+    return true;
+}
+
 static void index_(bool can_assign) {
-    expression();
-    consume(T_RBRACKET, "인덱스 뒤에 ']'가 필요합니다");
+    if (!key_expr()) return;
+    if (!check(T_RBRACKET)) {
+        error_cur("대괄호 안에는 키 하나만 적습니다. 식의 값을 쓰려면 [${식}]으로 적으세요");
+        return;
+    }
+    advance();
     finish_index(can_assign);
 }
 
 /* m.이름 은 m["이름"] 과 같다 */
-/* m.이름 표기는 없다. 맵의 값은 m["이름"]이나 m[키변수]로만 읽고 쓴다 */
+/* m.이름 표기는 없다. 맵의 값은 m[이름]이나 m[${키변수}]로만 읽고 쓴다 */
 static void dot(bool can_assign) {
     (void)can_assign;
-    error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[\"이름\"] 또는 m[키변수] 형태로 적으세요");
+    error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[이름] 또는 m[${키변수}] 형태로 적으세요");
     if (check(T_IDENT) || check(T_TYPE)) advance();     /* 오류가 이어지지 않게 이름은 넘긴다 */
 }
 
@@ -1807,16 +1841,7 @@ static void map_lit(bool ca) {
     (void)ca;
     int n = 0;
     while (!check(T_RBRACE) && !check(T_EOF)) {
-        if (bad_key()) break;
-        if (match(T_IDENT)) {                                /* 이름: 글자 그대로가 키 */
-            emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
-        } else if (match(T_INTERP)) {                        /* ${식}: 식의 값이 키 */
-            expression();
-            consume(T_RBRACE, "${식}은 '}'로 닫아야 합니다");
-        } else {
-            error_cur("맵의 키는 이름({이름: 값}) 또는 ${식}({${변수}: 값})으로 적습니다");
-            break;
-        }
+        if (!key_expr()) break;
         consume(T_COLON, "맵의 키 뒤에 ':'가 필요합니다");
         expression();
         n++;
@@ -2501,6 +2526,7 @@ static void runtime_error(const char *fmt, ...) {
 /* 리스트 인덱스 확인. 문제가 있으면 오류 메시지, 없으면 NULL. 음수는 뒤에서부터 센다. */
 static const char *list_index(List *l, Value k, int *out) {
     static char msg[96];
+    if (k.t == V_STR) return "리스트 인덱스는 정수여야 합니다. 변수의 값을 인덱스로 쓰려면 xs[${i}]처럼 ${ }로 적으세요";
     if (k.t != V_NUM || k.as.n != floor(k.as.n)) return "리스트 인덱스는 정수여야 합니다";
     double d = k.as.n;
     if (d < 0) d += l->count;
