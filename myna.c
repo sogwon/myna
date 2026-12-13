@@ -5,6 +5,7 @@
  * 실행:  ./myna 파일.myn
  *        ./myna -d 파일.myn            컴파일된 바이트코드 보기
  *        ./myna --gc-stress 파일.myn   객체를 만들 때마다 GC 실행 (GC 검증용)
+ *        ./myna --manual-gc 파일.myn   GC를 자동으로 돌리지 않고 gc()를 부를 때만 실행
  *
  * 전체 흐름:
  *   소스 코드 → [렉서] → 토큰 → [컴파일러(Pratt 파서)] → 바이트코드 → [VM]
@@ -16,19 +17,16 @@
  *   - 마크-스윕 가비지 컬렉터 (문자열, 리스트, 맵)
  *   - 내장 함수: len push pop remove keys values str num type join split input
  *   - 합친 명령어: n - 1 → SUB_K, if n < 2 → JLT_K, x = ... → SET_*_POP
- *   - claude(프롬프트, 유형, 옵션): Claude Code를 불러 결과를 Myna 값으로 받기
  *   - to_json / from_json
  *
  * v0.3에서 추가된 것:
  *   - 선택적 유형 표기: let 나이: int = 29,  fn f(a: [string]) -> {이름: string} { }
  *     유형: int number string bool any list map fn, [T], {키: T}, "a"|"b", T?
  *     유형을 적은 변수·매개변수·반환값은 실행 중에 검사한다 (적지 않으면 예전과 같음)
- *   - fn 요약(글: string) -> {제목: string} by claude
- *     함수 본문 대신 Claude Code가 시그니처를 보고 결과를 만들어 준다
- *   - by 뒤에는 에이전트 이름이 온다: by claude, by codex
- *     codex(프롬프트, 유형, 옵션)으로 Codex CLI도 같은 방식으로 부를 수 있다
- *   - by 블록(식): let 불만 = by claude(리뷰들) -> [string] { 공통 불만을 정리해줘 }
- *     { } 안은 에이전트에게 보낼 글이고, 괄호 안에 적은 변수의 값이 함께 넘어간다
+ *   - AI 에이전트: 파일 맨 위에서 선언하고, 프롬프트 블록으로 부른다
+ *       agent claude                            처음 선언한 에이전트가 기본값
+ *       agent 검토자 = codex {model: "..."}
+ *       let n = agent(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -133,6 +131,7 @@ static Value *vm_sp = stack;           /* GC가 볼 스택 꼭대기 (할당 전
 static Obj *objects;
 static size_t bytes_alloc, next_gc = 1u << 20;
 static bool gc_on, gc_stress;
+static bool gc_manual;                  /* --manual-gc: gc()를 부를 때만 수집한다 */
 static Obj **gray;
 static int ngray, cgray;
 static Value *tmp_roots;               /* 내장 함수가 만드는 중인 객체를 잠시 보호 */
@@ -149,7 +148,7 @@ static void *mem(void *p, size_t old, size_t sz) {
 /* 객체를 새로 만들 때만 GC가 일어날 수 있다.
  * 그러므로 이 함수를 부르기 전에 살아 있어야 할 값은 모두 루트(스택, 전역, tmp_roots)에 있어야 한다. */
 static Obj *alloc_obj(size_t size, OType t) {
-    if (gc_on && (gc_stress || bytes_alloc > next_gc)) collect();
+    if (gc_on && !gc_manual && (gc_stress || bytes_alloc > next_gc)) collect();
     Obj *o = mem(NULL, 0, size);
     o->type = t;
     o->marked = false;
@@ -470,7 +469,7 @@ static Str *concat(Value a, Value b) {
 }
 
 /* ============================================================
- * 2.5 JSON 변환 (to_json / from_json / Claude Code 결과 읽기)
+ * 2.5 JSON 변환 (to_json / from_json / 에이전트 결과 읽기)
  * ============================================================ */
 static void buf_json_str(Buf *b, const char *s, int n) {
     buf_add(b, "\"", 1);
@@ -713,7 +712,7 @@ static bool json_decode(const char *s, int n, Value *out, const char **err) {
 }
 
 /* ============================================================
- * 2.6 유형 (변수 표기, 실행 시 검사, Claude 결과 형식에 함께 쓰인다)
+ * 2.6 유형 (변수 표기, 실행 시 검사, 에이전트 결과 형식에 함께 쓰인다)
  *
  * 유형은 Myna 값으로 표현한다:
  *   "int" "number" "string" "bool" "any" "list" "map" "fn"   기본 유형 (문자열)
@@ -858,7 +857,7 @@ static void type_to_str(Buf *b, Value spec) {
     buf_str(b, "?");
 }
 
-/* 유형 → JSON Schema (Claude Code에 결과 형식을 알려줄 때). 실패하면 오류 메시지 */
+/* 유형 → JSON Schema (에이전트에 결과 형식을 알려줄 때). 실패하면 오류 메시지 */
 static const char *type_schema(Buf *b, Value spec, int depth) {
     static char msg[200];
     if (depth > 32) return "결과 유형이 너무 깊게 중첩되었습니다";
@@ -874,7 +873,7 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
                 int x = start, z = i;
                 while (x < z && s[x] == ' ') x++;
                 while (z > x && s[z - 1] == ' ') z--;
-                if (z == x) return "선택지(\"a|b|c\") 중에 빈 항목이 있습니다";
+                if (z == x) return "선택지(\"a\"|\"b\") 중에 빈 항목이 있습니다";
                 if (!first) buf_add(b, ",", 1);
                 first = false;
                 buf_json_str(b, s + x, z - x);
@@ -890,9 +889,9 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
         else if (strcmp(s, "list") == 0)   buf_str(b, "{\"type\":\"array\"}");
         else if (strcmp(s, "map") == 0)    buf_str(b, "{\"type\":\"object\"}");
         else if (strcmp(s, "any") == 0 || strcmp(s, "fn") == 0) {
-            return "Claude의 결과 유형에는 any와 fn을 쓸 수 없습니다";
+            return "에이전트의 결과 유형에는 any와 fn을 쓸 수 없습니다";
         } else {
-            snprintf(msg, sizeof msg, "알 수 없는 결과 유형입니다: \"%.40s\" (string, number, int, bool, \"a|b\", [유형], {키: 유형})", s);
+            snprintf(msg, sizeof msg, "알 수 없는 결과 유형입니다: %.40s (string, number, int, bool, \"a\"|\"b\", [유형], {키: 유형})", s);
             return msg;
         }
         return NULL;
@@ -905,7 +904,7 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
             buf_str(b, ",{\"type\":\"null\"}]}");
             return NULL;
         }
-        if (spec.as.l->count != 1) return "리스트 유형은 [\"string\"]처럼 원소 유형 하나만 담아야 합니다";
+        if (spec.as.l->count != 1) return "리스트 유형은 [string]처럼 원소 유형 하나만 담아야 합니다";
         buf_str(b, "{\"type\":\"array\",\"items\":");
         const char *e = type_schema(b, spec.as.l->items[0], depth + 1);
         if (e) return e;
@@ -940,13 +939,51 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
         buf_str(b, "],\"additionalProperties\":false}");
         return NULL;
     }
-    return "결과 유형은 문자열(\"number\" 등), 리스트([유형]), 맵({키: 유형})으로 적어야 합니다";
+    return "결과 유형은 기본 유형(number 등), 리스트([유형]), 맵({키: 유형})으로 적어야 합니다";
 }
 
-/* by 에이전트 함수가 부르는 내장 함수 (아래에서 정의) */
-static bool n_claude(int argc, Value *a, Value *out);
-static bool n_codex(int argc, Value *a, Value *out);
-static bool n_to_json(int argc, Value *a, Value *out);
+/* ============================================================
+ * 2.7 AI 에이전트 목록 (파일 맨 위의 agent 선언이 채운다)
+ *
+ * 에이전트는 모두 명령줄 프로그램(CLI)을 실행하는 방식으로 부른다. API 키는 다루지 않는다.
+ * 종류:
+ *   claude   Claude Code   claude -p --output-format json [--json-schema ...] -- 프롬프트
+ *   codex    Codex CLI     codex exec --skip-git-repo-check -- 프롬프트
+ *   gemini   Gemini CLI    gemini -p 프롬프트
+ *   cli      그 밖의 프로그램 (옵션 cmd 필수):  cmd [args...] 프롬프트  → 표준 출력이 답
+ * ============================================================ */
+typedef struct {
+    const char *name, *cmd;         /* cmd: 기본 실행 파일 */
+    const char *pre[3];             /* 항상 붙는 앞쪽 인자 */
+    const char *model_flag;         /* 모델을 넘기는 인자 (없으면 model 옵션을 쓸 수 없다) */
+    const char *prompt_flag;        /* 프롬프트 바로 앞에 붙는 인자 */
+    bool claude;                    /* Claude Code 전용 처리 (JSON 출력, --json-schema) */
+} AgentKind;
+static const AgentKind agent_kinds[] = {
+    {"claude", "claude", {NULL},                              "--model", "--", true},
+    {"codex",  "codex",  {"exec", "--skip-git-repo-check"},   "--model", "--", false},
+    {"gemini", "gemini", {NULL},                              "--model", "-p", false},
+    {"cli",    NULL,     {NULL},                              NULL,      NULL, false},
+};
+#define NAGENT_KINDS ((int)(sizeof agent_kinds / sizeof agent_kinds[0]))
+#define AGENT_KIND_NAMES "claude, codex, gemini, cli"
+
+/* 선언된 에이전트 하나. 옵션은 선언할 때 정해지고 실행 중에는 바뀌지 않는다. */
+typedef struct {
+    char *name;
+    const AgentKind *kind;
+    char *cmd, *model, *system, *dir;           /* 공통 옵션 */
+    char **args;                                /* 공통 옵션: 덧붙일 실행 인자 */
+    int nargs;
+    char *permission, *tools;                   /* claude 전용 (tools는 쉼표로 이은 것) */
+    bool bare;
+} Agent;
+#define AGENTS_MAX 64
+static Agent agents[AGENTS_MAX];                /* 0번이 기본 에이전트 */
+static int nagents;
+
+/* agent 호출이 부르는 내장 함수 (아래에서 정의) */
+static bool n_agent(int argc, Value *a, Value *out);
 
 /* ============================================================
  * 3. 바이트코드
@@ -1044,7 +1081,7 @@ typedef enum {
     T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ,
     T_EQ, T_EQEQ, T_BANGEQ, T_LT, T_LE, T_GT, T_GE,
     T_IDENT, T_STRING, T_NUMBER,
-    T_AND, T_BREAK, T_BY, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_IF, T_IN, T_LET,
+    T_AGENT, T_AND, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_IF, T_IN, T_LET,
     T_NIL, T_NOT, T_OR, T_PRINT, T_RETURN, T_TRUE, T_WHILE,
     T_ERROR, T_EOF
 } TType;
@@ -1079,7 +1116,7 @@ static void skip_ws(void) {
 
 static TType keyword(const char *s, int n) {
     static const struct { const char *k; TType t; } kw[] = {
-        {"and", T_AND}, {"break", T_BREAK}, {"by", T_BY}, {"continue", T_CONTINUE}, {"else", T_ELSE},
+        {"agent", T_AGENT}, {"and", T_AND}, {"break", T_BREAK}, {"continue", T_CONTINUE}, {"else", T_ELSE},
         {"false", T_FALSE}, {"fn", T_FN}, {"for", T_FOR}, {"if", T_IF}, {"in", T_IN},
         {"let", T_LET}, {"nil", T_NIL}, {"not", T_NOT}, {"or", T_OR}, {"print", T_PRINT},
         {"return", T_RETURN}, {"true", T_TRUE}, {"while", T_WHILE},
@@ -1087,69 +1124,6 @@ static TType keyword(const char *s, int n) {
     for (size_t i = 0; i < sizeof kw / sizeof kw[0]; i++)
         if ((int)strlen(kw[i].k) == n && memcmp(kw[i].k, s, n) == 0) return kw[i].t;
     return T_IDENT;
-}
-
-/* by 블록의 프롬프트 원문 읽기. '{' 바로 뒤에서 시작해 짝이 맞는 '}'까지 읽는다.
- * 안쪽의 { } 는 짝을 세어 그대로 두고, \{ 와 \} 는 짝을 세지 않는 글자로 넣는다.
- * 닫는 '}'를 찾지 못하면 false */
-static bool lex_raw_block(Buf *out) {
-    int depth = 1;
-    for (;;) {
-        char c = peek();
-        if (c == '\0') return false;
-        if (c == '\\' && (L.cur[1] == '{' || L.cur[1] == '}')) {
-            buf_add(out, L.cur + 1, 1);
-            L.cur += 2;
-            continue;
-        }
-        if (c == '{') depth++;
-        else if (c == '}' && --depth == 0) { L.start = L.cur; adv(); return true; }
-        else if (c == '\n') L.line++;
-        buf_add(out, &c, 1);
-        adv();
-    }
-}
-
-/* 프롬프트 원문 다듬기: 앞뒤 빈 줄을 지우고, 줄들이 공통으로 가진 들여쓰기를 뺀다 */
-static void dedent(Buf *in, Buf *out) {
-    const char *p = in->p ? in->p : "", *end = p + in->len;
-    while (end > p && isspace((unsigned char)end[-1])) end--;
-    for (;;) {                                  /* 앞쪽의 빈 줄 건너뛰기 */
-        const char *q = p;
-        while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
-        if (q < end && *q == '\n') p = q + 1; else break;
-    }
-    /* '{' 와 같은 줄에서 시작한 첫 줄은 들여쓰기 계산에서 뺀다 */
-    bool inline_first = in->p && p == in->p;
-    if (inline_first) while (p < end && (*p == ' ' || *p == '\t')) p++;
-    int min = -1;
-    const char *line = p;
-    bool first = true;
-    while (line < end) {
-        const char *q = line;
-        while (q < end && (*q == ' ' || *q == '\t')) q++;
-        bool blank = q == end || *q == '\n' || *q == '\r';
-        if (!blank && !(first && inline_first) && (min < 0 || q - line < min)) min = (int)(q - line);
-        while (q < end && *q != '\n') q++;
-        line = q < end ? q + 1 : end;
-        first = false;
-    }
-    if (min < 0) min = 0;
-    line = p;
-    first = true;
-    while (line < end) {
-        const char *q = line, *eol;
-        if (!(first && inline_first))
-            for (int i = 0; i < min && q < end && (*q == ' ' || *q == '\t'); i++) q++;
-        eol = q;
-        while (eol < end && *eol != '\n') eol++;
-        const char *trim = eol;
-        while (trim > q && (trim[-1] == ' ' || trim[-1] == '\t' || trim[-1] == '\r')) trim--;
-        buf_add(out, q, (int)(trim - q));
-        if (eol < end) buf_add(out, "\n", 1);
-        line = eol < end ? eol + 1 : end;
-        first = false;
-    }
 }
 
 static Token lex(void) {
@@ -1517,10 +1491,10 @@ static void number(bool ca) {
     emit_const(NUM_V(strtod(buf, NULL)));
 }
 
-static void string(bool ca) {
-    (void)ca;
-    const char *s = P.prev.start + 1;
-    int n = P.prev.len - 2, j = 0;
+/* 문자열 토큰의 따옴표를 떼고 \n \t \" 같은 표기를 푼다. 돌려준 메모리는 호출한 쪽이 free */
+static char *unescape(Token t, int *len) {
+    const char *s = t.start + 1;
+    int n = t.len - 2, j = 0;
     char *buf = xrealloc(NULL, n + 1);
     for (int i = 0; i < n; i++) {
         if (s[i] == '\\' && i + 1 < n) {
@@ -1530,7 +1504,16 @@ static void string(bool ca) {
             buf[j++] = s[i];
         }
     }
-    emit_const(STR_V(str_new(buf, j)));
+    buf[j] = '\0';
+    if (len) *len = j;
+    return buf;
+}
+
+static void string(bool ca) {
+    (void)ca;
+    int n;
+    char *buf = unescape(P.prev, &n);
+    emit_const(STR_V(str_new(buf, n)));
     free(buf);
 }
 
@@ -1677,92 +1660,139 @@ static void map_lit(bool ca) {
     op16(OP_MAP, n);
 }
 
-/* by 뒤의 에이전트 이름을 읽어 그 에이전트를 부르는 내장 함수를 돌려준다 */
-static NativeFn parse_agent(void) {
-    static const struct { const char *name; NativeFn fn; } agents[] = {
-        {"claude", n_claude}, {"codex", n_codex},
-    };
-    consume(T_IDENT, "by 뒤에는 에이전트 이름이 와야 합니다 (claude, codex)");
-    for (size_t i = 0; i < sizeof agents / sizeof agents[0]; i++)
-        if ((int)strlen(agents[i].name) == P.prev.len && memcmp(P.prev.start, agents[i].name, P.prev.len) == 0)
-            return agents[i].fn;
-    error("알 수 없는 에이전트입니다. by 뒤에는 claude나 codex를 쓸 수 있습니다");
-    return n_claude;
+// ---------- agent 호출 ----------
+//   agent(이름) -> 유형 /* 프롬프트 */
+//   agent() -> 유형 /* ... */   agent -> 유형 /* ... */     기본(처음 선언한) 에이전트
+//   agent(이름) /* ... */                                   유형을 생략하면 string
+// 프롬프트는 주석 모양의 블록에 적는다. 코드가 아니라 글이며, 여러 줄을 쓸 수 있고
+// 공통 들여쓰기는 걷어낸다. ${식}은 그 자리에 식의 값을 넣는다 (리스트와 맵은 JSON으로).
+// 글자 그대로의 ${ 는 \$ 로, 블록을 닫지 않는 */ 는 \*/ 로 적는다.
+
+/* 프롬프트의 앞뒤 빈 줄과 공통 들여쓰기를 걷어낸다. '\0'은 ${식}이 들어갈 자리 표시 */
+static void prompt_dedent(Buf *raw, Buf *out) {
+    const char *s = raw->p ? raw->p : "";
+    int n = raw->len, i = 0, min = -1;
+    bool inline_first = true;                   /* 첫 줄이 블록을 연 줄에서 시작하는지 */
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n')) n--;
+    for (;;) {
+        int j = i;
+        while (j < n && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r')) j++;
+        if (j < n && s[j] == '\n') { i = j + 1; inline_first = false; } else break;
+    }
+    for (int p = i, first = 1; p < n; first = 0) {
+        int j = p;
+        while (j < n && (s[j] == ' ' || s[j] == '\t')) j++;
+        bool blank = j >= n || s[j] == '\n' || s[j] == '\r';
+        if (!(first && inline_first) && !blank && (min < 0 || j - p < min)) min = j - p;
+        while (j < n && s[j] != '\n') j++;
+        p = j + 1;
+    }
+    if (min < 0) min = 0;
+    for (int p = i, first = 1; p < n; first = 0) {
+        int j = p, lim = (first && inline_first) ? n : p + min;
+        while (j < n && j < lim && (s[j] == ' ' || s[j] == '\t')) j++;
+        int e = j;
+        while (e < n && s[e] != '\n') e++;
+        buf_add(out, s + j, e - j);
+        if (e < n) buf_add(out, "\n", 1);
+        p = e + 1;
+    }
 }
 
-/* by 블록(식):  by 에이전트 [(변수, ...)] [-> 유형] { 프롬프트 원문 } [with {옵션}]
- * 다음을 실행하는 코드를 만든다:
- *   에이전트(<원문> + to_json({변수: 값, ...}), <유형>, <옵션>)
- * { } 안은 Myna 코드가 아니라 에이전트에게 보낼 글이다. 적은 변수만 값이 함께 넘어간다. */
-#define MAX_BLOCK_VARS 32
-static void by_block(bool ca) {
-    (void)ca;
-    NativeFn agent = parse_agent();
+/* 프롬프트 블록을 읽어 조각들을 스택에 올리는 코드를 만든다: 글, 식, 글, 식, ..., 글.
+ * 들어올 때 P.cur는 여는 표시의 '/'이고 렉서는 그 뒤의 '*'에 있다. 조각 수를 돌려준다. */
+#define PROMPT_EXPRS_MAX 120
+static int prompt_body(void) {
+    Token open = P.cur;
+    Buf raw = {0}, text = {0};
+    int consts[PROMPT_EXPRS_MAX + 1], n = 0;
+    bool closed = false;
 
-    Token vars[MAX_BLOCK_VARS];
-    int nvars = 0;
-    if (match(T_LPAREN)) {
-        if (!check(T_RPAREN)) {
-            do {
-                consume(T_IDENT, "by 블록의 괄호 안에는 변수 이름만 쓸 수 있습니다");
-                if (nvars == MAX_BLOCK_VARS) { error("by 블록에 넘기는 변수가 너무 많습니다"); break; }
-                vars[nvars++] = P.prev;
-            } while (match(T_COMMA));
+    L.cur++;                                    /* 여는 표시의 '*' */
+    while (*L.cur) {
+        char c = *L.cur;
+        if (c == '\\' && (L.cur[1] == '$' || L.cur[1] == '*')) {
+            buf_add(&raw, L.cur + 1, 1);
+            L.cur += 2;
+            continue;
         }
-        consume(T_RPAREN, "변수 목록 뒤에 ')'가 필요합니다");
+        if (c == '$' && L.cur[1] == '{') {
+            if (n == PROMPT_EXPRS_MAX) { error_at(&open, "프롬프트 하나에 ${식}이 너무 많습니다"); break; }
+            consts[n] = make_const(NIL_V);      /* 글 조각 자리. 들여쓰기를 정리한 뒤 채운다 */
+            op16(OP_CONST, consts[n++]);
+            buf_add(&raw, "", 1);
+            L.cur += 2;
+            advance();
+            expression();
+            if (!check(T_RBRACE)) { error_cur("${식}은 '}'로 닫아야 합니다"); break; }
+            continue;                           /* 렉서는 닫는 '}' 바로 뒤에 있다 */
+        }
+        if (c == '*' && L.cur[1] == '/') { L.cur += 2; closed = true; break; }
+        if (c == '\n') L.line++;
+        buf_add(&raw, &c, 1);
+        L.cur++;
     }
-    Value ty = UNDEF_V;
+    if (!closed) error_at(&open, "프롬프트 블록이 닫히지 않았습니다 ('*/'가 필요합니다)");
+    consts[n] = make_const(NIL_V);
+    op16(OP_CONST, consts[n++]);
+
+    prompt_dedent(&raw, &text);
+    const char *p = text.p ? text.p : "", *end = p + text.len;
+    bool empty = n == 1;
+    for (int i = 0; i < n; i++) {               /* '\0'에서 잘라 자리마다 채운다 */
+        const char *z = p;
+        while (z < end && *z) z++;
+        if (z > p) empty = false;
+        chunk()->consts[consts[i]] = STR_V(str_new(p, (int)(z - p)));
+        p = z < end ? z + 1 : end;
+    }
+    if (closed && n == 1 && empty) error_at(&open, "프롬프트가 비어 있습니다");
+    free(raw.p);
+    free(text.p);
+
+    if (closed) {                               /* 닫는 표시를 지난 것으로 하고 다음 토큰을 읽는다 */
+        P.cur = (Token){T_SLASH, L.cur - 2, 2, L.line};
+        advance();
+    } else if (!*L.cur) {
+        P.cur = (Token){T_EOF, L.cur, 0, L.line};
+    }
+    return 2 * n - 1;                           /* 글 n개 + 그 사이의 식 n-1개 */
+}
+
+static void agent_call(bool ca) {
+    (void)ca;
+    int idx = 0;
+    if (match(T_LPAREN)) {
+        if (match(T_IDENT)) {
+            idx = -1;
+            for (int i = 0; i < nagents; i++)
+                if ((int)strlen(agents[i].name) == P.prev.len && memcmp(agents[i].name, P.prev.start, P.prev.len) == 0) idx = i;
+            if (idx < 0) {
+                error("선언하지 않은 에이전트입니다. 파일 맨 위에 'agent 이름 = 종류'로 선언하세요");
+                idx = 0;
+            }
+        }
+        consume(T_RPAREN, "agent( 뒤에는 에이전트 이름과 ')'가 와야 합니다 (비워 두면 기본 에이전트)");
+    }
+    if (nagents == 0) error("선언한 에이전트가 없습니다. 파일 맨 위에 'agent claude'처럼 선언하세요");
+
+    Value ty = NIL_V;
     if (match(T_ARROW)) {
         ty = parse_type();
-        Buf sb = {0};                          /* 에이전트가 돌려줄 수 있는 유형인지 미리 확인 */
+        Buf sb = {0};                           /* 에이전트가 돌려줄 수 있는 유형인지 미리 확인 */
         const char *e = type_schema(&sb, ty, 0);
         free(sb.p);
         if (e) error(e);
     }
-    if (!check(T_LBRACE)) { error_cur("by 블록의 프롬프트는 '{'로 시작해야 합니다"); return; }
-
-    /* 지금 렉서는 '{' 바로 뒤에 있다. 여기서부터는 토큰이 아니라 원문으로 읽는다 */
-    Token open = P.cur;
-    Buf raw = {0}, text = {0};
-    if (!lex_raw_block(&raw)) {
-        free(raw.p);
-        error_at(&open, "by 블록을 닫는 '}'가 없습니다");
-        P.cur = make(T_EOF);
+    if (!check(T_SLASH) || *L.cur != '*' || L.cur != P.cur.start + 1) {
+        error_cur("프롬프트 블록이 필요합니다:  agent(이름) -> 유형 /* 프롬프트 */");
         return;
     }
-    Token close = make(T_RBRACE);
-    advance();                                  /* '}' 다음 토큰을 읽어 온다 */
-    P.prev = close;
-    dedent(&raw, &text);
-    free(raw.p);
-    if (text.len == 0) error_at(&open, "by 블록의 프롬프트가 비어 있습니다");
-
-    emit_const(NATIVE_V(agent));
-    if (nvars > 0) buf_str(&text, "\n\n변수(JSON): ");
-    emit_const(STR_V(str_new(text.p ? text.p : "", text.len)));
-    free(text.p);
-    if (nvars > 0) {
-        emit_const(NATIVE_V(n_to_json));
-        for (int i = 0; i < nvars; i++) {
-            emit_const(STR_V(str_new(vars[i].start, vars[i].len)));
-            int slot = resolve_local(&vars[i]);
-            if (slot >= 0) op8(OP_GET_LOCAL, slot);
-            else op16(OP_GET_GLOBAL, global_slot(vars[i].start, vars[i].len));
-        }
-        op16(OP_MAP, nvars);
-        op8(OP_CALL, 1);
-        op(OP_ADD);
-    }
-    if (ty.t != V_UNDEF) emit_const(ty); else op(OP_NIL);
-    int argc = 2;
-    /* 옵션: 닫는 '}'와 같은 줄의 with {…}. with는 예약어가 아니라 이 자리에서만 뜻을 가진다 */
-    if (check(T_IDENT) && P.cur.len == 4 && memcmp(P.cur.start, "with", 4) == 0 && P.cur.line == close.line) {
-        advance();
-        consume(T_LBRACE, "with 뒤에는 옵션 맵 {…}이 와야 합니다");
-        map_lit(false);
-        argc = 3;
-    }
-    op8(OP_CALL, argc);
+    emit_const(NATIVE_V(n_agent));
+    emit_const(NUM_V(idx));
+    if (ty.t == V_NIL) op(OP_NIL); else emit_const(ty);
+    int nparts = prompt_body();
+    op8(OP_CALL, 2 + nparts);
 }
 
 static Rule rules[] = {
@@ -1786,7 +1816,7 @@ static Rule rules[] = {
     [T_OR]       = {NULL,     or_,    PR_OR},
     [T_NOT]      = {unary,    NULL,   PR_NONE},
     [T_IDENT]    = {variable, NULL,   PR_NONE},
-    [T_BY]       = {by_block, NULL,   PR_NONE},
+    [T_AGENT]    = {agent_call, NULL, PR_NONE},
     [T_STRING]   = {string,   NULL,   PR_NONE},
     [T_NUMBER]   = {number,   NULL,   PR_NONE},
     [T_TRUE]     = {literal,  NULL,   PR_NONE},
@@ -1988,61 +2018,109 @@ static void let_decl(void) {
     }
 }
 
-/* fn 이름(매개변수: 유형) -> 유형 by 에이전트 ["설명"] [{옵션}]     (에이전트: claude, codex)
- * 본문 대신 다음을 실행하는 코드를 만든다:
- *   return 에이전트(<시그니처와 설명> + to_json({매개변수: 값, ...}), <반환 유형>, <옵션>)  */
-static void by_agent(Token fname) {
-    NativeFn agent = parse_agent();
+/* ---------- agent 선언 ----------
+ *   agent claude                          이름과 종류가 같을 때
+ *   agent 검토자 = claude {model: "sonnet", tools: ["Read", "Grep"]}
+ *   agent 내것 = cli {cmd: "my-agent", args: ["--quiet"]}
+ * 파일 맨 위(다른 문장보다 앞)에서만 선언할 수 있고, 처음 선언한 것이 기본 에이전트가 된다.
+ * 옵션 값은 글자 그대로 적는다 (문자열, true/false, 문자열 리스트).
+ *   공통: cmd, args, model, system, dir      claude 전용: tools, permission, bare */
+static bool agents_open;            /* 아직 agent 선언을 받을 수 있는지 */
 
-    Buf b = {0};
-    buf_str(&b, "다음 함수가 실제로 실행된 것처럼 그 반환값을 만들어 주세요. "
-                "설명이나 다른 말은 덧붙이지 말고 반환값만 주세요.\n함수: ");
-    buf_add(&b, fname.start, fname.len);
-    buf_add(&b, "(", 1);
-    for (int i = 1; i <= C->fn->arity; i++) {
-        Local *l = &C->locals[i];
-        if (i > 1) buf_add(&b, ", ", 2);
-        buf_add(&b, l->name.start, l->name.len);
-        if (l->type.t != V_UNDEF) { buf_add(&b, ": ", 2); type_to_str(&b, l->type); }
-    }
-    buf_add(&b, ")", 1);
-    if (C->ret_type.t != V_UNDEF) {
-        buf_add(&b, " -> ", 4);
-        type_to_str(&b, C->ret_type);
-        Buf sb = {0};                          /* 에이전트가 돌려줄 수 있는 유형인지 미리 확인 */
-        const char *e = type_schema(&sb, C->ret_type, 0);
-        free(sb.p);
-        if (e) error(e);
-    }
-    if (check(T_STRING) && P.cur.line == P.prev.line) {      /* 설명 문자열 */
-        advance();
-        buf_str(&b, "\n설명: ");
-        buf_add(&b, P.prev.start + 1, P.prev.len - 2);
-    }
-    buf_str(&b, "\n인자(JSON): ");
+/* 'agent' 뒤에 이름이 오면 선언, '(' '->' '/' 가 오면 호출이다 (P.cur가 agent일 때 그 뒤를 엿본다) */
+static bool agent_is_decl(void) {
+    const char *p = L.cur;
+    while (*p == ' ' || *p == '\t') p++;
+    return is_alpha(*p);
+}
 
-    emit_const(NATIVE_V(agent));
-    emit_const(STR_V(str_new(b.p, b.len)));
-    free(b.p);
-    emit_const(NATIVE_V(n_to_json));
-    for (int i = 1; i <= C->fn->arity; i++) {
-        Local *l = &C->locals[i];
-        emit_const(STR_V(str_new(l->name.start, l->name.len)));
-        op8(OP_GET_LOCAL, i);
+static void agent_option(Agent *a) {
+    Token key = P.prev;
+    const char *ks = key.start;
+    int kn = key.len;
+    if (key.type == T_STRING) { ks++; kn -= 2; }
+#define KEY(w) (kn == (int)strlen(w) && memcmp(ks, w, kn) == 0)
+    consume(T_COLON, "옵션 이름 뒤에 ':'가 필요합니다");
+    if (KEY("bare")) {
+        if (match(T_TRUE)) a->bare = true;
+        else if (match(T_FALSE)) a->bare = false;
+        else error_cur("옵션 bare는 true/false여야 합니다");
+        return;
     }
-    op16(OP_MAP, C->fn->arity);
-    op8(OP_CALL, 1);
-    op(OP_ADD);
-    if (C->ret_type.t != V_UNDEF) emit_const(C->ret_type); else op(OP_NIL);
-    int argc = 2;
-    if (check(T_LBRACE) && P.cur.line == P.prev.line) {     /* 옵션 맵 */
+    if (KEY("tools") || KEY("args")) {
+        bool tools = KEY("tools");
+        Buf b = {0};
+        consume(T_LBRACKET, "이 옵션의 값은 [\"a\", \"b\"] 같은 문자열 리스트여야 합니다");
+        while (!check(T_RBRACKET) && !check(T_EOF)) {
+            consume(T_STRING, "리스트 안에는 문자열만 넣을 수 있습니다");
+            if (P.panic) break;
+            char *t = unescape(P.prev, NULL);
+            if (tools) {
+                if (b.len) buf_add(&b, ",", 1);
+                buf_str(&b, t);
+                free(t);
+            } else {
+                a->args = xrealloc(a->args, (a->nargs + 1) * sizeof(char *));
+                a->args[a->nargs++] = t;
+            }
+            if (!match(T_COMMA)) break;
+        }
+        consume(T_RBRACKET, "리스트 끝에 ']'가 필요합니다");
+        if (tools) { free(a->tools); a->tools = b.p; }
+        return;
+    }
+    char **slot = KEY("model") ? &a->model : KEY("system") ? &a->system : KEY("cmd") ? &a->cmd :
+                  KEY("dir") ? &a->dir : KEY("permission") ? &a->permission : NULL;
+#undef KEY
+    if (!slot) {
+        error_at(&key, "알 수 없는 에이전트 옵션입니다 (cmd, args, model, system, dir / claude 전용: tools, permission, bare)");
+        return;
+    }
+    consume(T_STRING, "이 옵션의 값은 문자열로 적어야 합니다");
+    if (P.panic) return;
+    free(*slot);
+    *slot = unescape(P.prev, NULL);
+}
+
+static void agent_decl(void) {
+    if (!agents_open) error("agent 선언은 파일 맨 위에, 다른 문장보다 앞에 있어야 합니다");
+    consume(T_IDENT, "에이전트 이름이 필요합니다");
+    Token name = P.prev, kind = P.prev;
+    if (match(T_EQ)) {
+        consume(T_IDENT, "'=' 뒤에 에이전트 종류가 필요합니다 (" AGENT_KIND_NAMES ")");
+        kind = P.prev;
+    }
+    Agent a = {0};
+    for (int i = 0; i < NAGENT_KINDS; i++)
+        if ((int)strlen(agent_kinds[i].name) == kind.len && memcmp(agent_kinds[i].name, kind.start, kind.len) == 0)
+            a.kind = &agent_kinds[i];
+    if (!a.kind) {
+        error_at(&kind, "알 수 없는 에이전트 종류입니다 (" AGENT_KIND_NAMES "). 이름을 따로 붙이려면 'agent 이름 = 종류'로 적으세요");
+        return;
+    }
+    for (int i = 0; i < nagents; i++)
+        if ((int)strlen(agents[i].name) == name.len && memcmp(agents[i].name, name.start, name.len) == 0)
+            error_at(&name, "같은 이름의 에이전트를 이미 선언했습니다");
+
+    if (check(T_LBRACE) && P.cur.line == P.prev.line) {      /* 옵션 */
         advance();
-        map_lit(false);
-        argc = 3;
+        while (!check(T_RBRACE) && !check(T_EOF)) {
+            if (!match(T_IDENT) && !match(T_STRING)) { error_cur("옵션 이름이 필요합니다"); break; }
+            agent_option(&a);
+            if (P.panic || !match(T_COMMA)) break;
+        }
+        consume(T_RBRACE, "에이전트 옵션 끝에 '}'가 필요합니다");
     }
-    op8(OP_CALL, argc);
-    emit_return_check();
-    op(OP_RETURN);
+
+    if (!a.kind->claude && (a.permission || a.tools || a.bare))
+        error_at(&name, "옵션 tools, permission, bare는 claude 에이전트에만 쓸 수 있습니다");
+    if (!a.kind->cmd && !a.cmd)
+        error_at(&name, "cli 에이전트에는 실행할 프로그램이 필요합니다. {cmd: \"프로그램\"}으로 지정하세요");
+    if (!a.kind->model_flag && a.model)
+        error_at(&name, "cli 에이전트는 model 옵션을 쓸 수 없습니다. 모델은 args로 직접 넘기세요 (예: args: [\"--model\", \"...\"])");
+    if (nagents == AGENTS_MAX) { error_at(&name, "에이전트를 너무 많이 선언했습니다"); return; }
+    a.name = xstrndup(name.start, name.len);
+    agents[nagents++] = a;
 }
 
 static void fn_decl(void) {
@@ -2077,12 +2155,8 @@ static void fn_decl(void) {
         emit_check_local(i, l->type, w);
     }
 
-    if (match(T_BY)) {
-        by_agent(name);
-    } else {
-        consume(T_LBRACE, "함수 본문은 '{'로 시작해야 합니다 (또는 by claude, by codex)");
-        block();
-    }
+    consume(T_LBRACE, "함수 본문은 '{'로 시작해야 합니다");
+    block();
     Fn *f = compiler_end();
 
     emit_const(FN_V(f));
@@ -2093,7 +2167,7 @@ static void synchronize(void) {
     P.panic = false;
     while (!check(T_EOF)) {
         switch (P.cur.type) {
-        case T_FN: case T_LET: case T_IF: case T_WHILE: case T_FOR:
+        case T_FN: case T_LET: case T_IF: case T_WHILE: case T_FOR: case T_AGENT:
         case T_RETURN: case T_PRINT: case T_BREAK: case T_CONTINUE:
             return;
         default:
@@ -2103,6 +2177,13 @@ static void synchronize(void) {
 }
 
 static void declaration(void) {
+    if (check(T_AGENT) && agent_is_decl()) {
+        advance();
+        agent_decl();
+        if (P.panic) synchronize();
+        return;
+    }
+    agents_open = false;
     if (match(T_FN))       fn_decl();
     else if (match(T_LET)) let_decl();
     else                   statement();
@@ -2115,6 +2196,7 @@ static Fn *compile(const char *src) {
     Compiler c;
     compiler_init(&c, "<스크립트>", (int)strlen("<스크립트>"));
     P.had_error = P.panic = false;
+    agents_open = true;
     advance();
     while (!match(T_EOF)) declaration();
     Fn *f = compiler_end();
@@ -2778,6 +2860,17 @@ static bool n_input(int argc, Value *a, Value *out) {
 }
 
 
+/* gc(): 지금 바로 가비지 컬렉션을 실행하고, 해제한 바이트 수를 돌려준다.
+ * 인자와 실행 중인 값은 모두 스택에 있으므로(호출 전에 SYNC) 여기서 수집해도 안전하다. */
+static bool n_gc(int argc, Value *a, Value *out) {
+    (void)a;
+    NEED_ARGS("gc", 0);
+    size_t before = bytes_alloc;
+    collect();
+    *out = NUM_V((double)(before - bytes_alloc));
+    return true;
+}
+
 static bool n_to_json(int argc, Value *a, Value *out) {
     NEED_ARGS("to_json", 1);
     Buf b = {0};
@@ -2795,20 +2888,11 @@ static bool n_from_json(int argc, Value *a, Value *out) {
     return true;
 }
 
-/* ---------- Claude Code 연동 ----------
- * claude(프롬프트)                 → 답을 문자열로
- * claude(프롬프트, 유형)           → 유형에 맞는 Myna 값으로
- * claude(프롬프트, 유형, 옵션)
- *
- * 유형:  "string" "number" "int" "bool"
- *        "긍정|부정|중립"          (셋 중 하나인 문자열)
- *        ["string"]               (문자열 리스트)
- *        {이름: "string", 나이: "int"}   (이 키들을 가진 맵)
- * 옵션:  model, system, tools(리스트), dir, input, permission, bare
- *
- * 내부에서는 claude -p --output-format json --json-schema ... 를 실행한다.
- * 셸을 거치지 않으므로 프롬프트에 어떤 글자가 있어도 안전하다.
- * 실행 파일은 환경 변수 MYNA_CLAUDE로 바꿀 수 있다 (기본: claude). */
+/* ---------- AI 에이전트 호출 ----------
+ * agent 호출은 n_agent(에이전트 번호, 유형, 프롬프트 조각...) 호출로 컴파일된다.
+ * 유형이 없거나 string이면 답을 문자열 그대로 돌려주고, 그 밖에는 유형을 JSON Schema로 바꿔
+ * 에이전트에 넘긴 뒤 돌아온 값이 유형과 맞는지 한 번 더 검사한다.
+ * 에이전트는 모두 명령줄 프로그램으로 실행한다. 셸을 거치지 않으므로 프롬프트에 어떤 글자가 있어도 안전하다. */
 
 /* 객체를 만들지 않고 문자열 키로 맵 찾기 */
 static bool map_get_cstr(Map *m, const char *key, Value *out) {
@@ -2901,143 +2985,99 @@ static const char *spawn_capture(char **argv, const char *dir, const char *in, i
     return NULL;
 }
 
-static bool n_claude(int argc, Value *a, Value *out) {
-    if (argc < 1 || argc > 3) return nerr("claude(): claude(프롬프트, [유형], [옵션]) 형태로 써야 합니다");
-    if (a[0].t != V_STR) return nerr("claude(): 프롬프트는 문자열이어야 합니다");
-    if (a[0].as.s->len > 100000) return nerr("claude(): 프롬프트가 너무 깁니다. 긴 내용은 옵션 input으로 넘기세요");
-    Value spec = argc >= 2 ? a[1] : NIL_V;
-    bool text_mode = spec.t == V_NIL || (spec.t == V_STR && strcmp(spec.as.s->chars, "string") == 0);
-    Map *opt = NULL;
-    if (argc == 3) {
-        if (a[2].t != V_MAP) return nerr("claude(): 옵션은 맵이어야 합니다 (예: {model: \"sonnet\"})");
-        opt = a[2].as.m;
+/* 유형을 지정한 호출의 결과 확인. v는 {"value": 결과} 또는 결과 그 자체 */
+static bool agent_typed(Value v, Value spec, Value *out) {
+    Value inner;
+    if (v.t == V_MAP && map_get_cstr(v.as.m, "value", &inner)) {
+        if (type_matches(inner, spec)) { *out = inner; return true; }
+        if (!type_matches(v, spec)) v = inner;      /* 오류 메시지에는 알맹이를 보여 준다 */
     }
+    if (type_matches(v, spec)) { *out = v; return true; }
+    Buf jb = {0};
+    buf_json(&jb, v, 0);
+    nerr("받은 결과가 지정한 유형과 맞지 않습니다: %.400s", jb.p ? jb.p : "");
+    free(jb.p);
+    return false;
+}
 
-    bool ok = false;
-    Buf schema = {0}, tools = {0}, so = {0}, se = {0};
-    Args args = {0};
-    char *exe_abs = NULL;
-    const char *dir = NULL, *input = NULL;
-    int input_len = 0;
-
-    /* 결과 유형은 {"value": 유형} 객체로 감싸서 넘긴다 (최상위는 객체여야 하므로) */
-    if (!text_mode) {
-        buf_str(&schema, "{\"type\":\"object\",\"properties\":{\"value\":");
-        const char *e = type_schema(&schema, spec, 0);
-        if (e) { nerr("claude(): %s", e); goto done; }
-        buf_str(&schema, "},\"required\":[\"value\"],\"additionalProperties\":false}");
-    }
-
-    const char *exe = getenv("MYNA_CLAUDE");
-    if (!exe || !*exe) exe = "claude";
+/* 실행 인자의 앞부분: 실행 파일, 종류별 고정 인자, 옵션 args, 모델 */
+static void agent_args(const Agent *ag, Args *args, char **exe_abs) {
+    const char *exe = ag->cmd ? ag->cmd : ag->kind->cmd;
     /* 상대 경로(./x, dir/x)는 작업 폴더를 옮기기 전에 절대 경로로 바꿔 둔다 */
     if (strchr(exe, '/') && exe[0] != '/') {
-        exe_abs = realpath(exe, NULL);
-        if (exe_abs) exe = exe_abs;
+        *exe_abs = realpath(exe, NULL);
+        if (*exe_abs) exe = *exe_abs;
     }
-    args_add(&args, exe);
+    args_add(args, exe);
+    for (int i = 0; i < 3 && ag->kind->pre[i]; i++) args_add(args, ag->kind->pre[i]);
+}
+static void agent_args_end(const Agent *ag, Args *args, const char *prompt) {
+    for (int i = 0; i < ag->nargs; i++) args_add(args, ag->args[i]);
+    if (ag->model) { args_add(args, ag->kind->model_flag); args_add(args, ag->model); }
+    if (ag->kind->prompt_flag) args_add(args, ag->kind->prompt_flag);
+    args_add(args, prompt);
+}
+
+static void trim_end(Buf *b) {
+    while (b->len && strchr(" \t\r\n", b->p[b->len - 1])) b->p[--b->len] = '\0';
+}
+
+/* ----- Claude Code: 결과를 JSON으로 받고, 유형은 --json-schema로 넘긴다 ----- */
+static bool agent_claude(const Agent *ag, Buf *prompt, Value spec, bool text_mode, const char *schema, Value *out) {
+    bool ok = false;
+    Buf so = {0}, se = {0};
+    Args args = {0};
+    char *exe_abs = NULL;
+
+    agent_args(ag, &args, &exe_abs);
     args_add(&args, "-p");
     args_add(&args, "--output-format");
     args_add(&args, "json");
     args_add(&args, "--no-session-persistence");
-    if (!text_mode) { args_add(&args, "--json-schema"); args_add(&args, schema.p); }
-
-    if (opt) {
-        for (int i = 0; i < opt->count; i++) {
-            Entry *en = &opt->entries[i];
-            if (en->key.t == V_UNDEF) continue;
-            if (en->key.t != V_STR) { nerr("claude(): 옵션 이름은 문자열이어야 합니다"); goto done; }
-            const char *k = en->key.as.s->chars;
-            Value v = en->val;
-            if (strcmp(k, "bare") == 0) {
-                if (v.t != V_BOOL) { nerr("claude(): 옵션 bare는 true/false여야 합니다"); goto done; }
-                if (v.as.b) args_add(&args, "--bare");
-                continue;
-            }
-            if (strcmp(k, "tools") == 0) {
-                if (v.t != V_LIST) { nerr("claude(): 옵션 tools는 [\"Read\", \"Grep\"] 같은 리스트여야 합니다"); goto done; }
-                for (int t = 0; t < v.as.l->count; t++) {
-                    Value tv = v.as.l->items[t];
-                    if (tv.t != V_STR) { nerr("claude(): tools 안에는 도구 이름 문자열만 넣을 수 있습니다"); goto done; }
-                    if (t) buf_add(&tools, ",", 1);
-                    buf_add(&tools, tv.as.s->chars, tv.as.s->len);
-                }
-                if (tools.len) { args_add(&args, "--allowedTools"); args_add(&args, tools.p); }
-                continue;
-            }
-            if (v.t != V_STR) { nerr("claude(): 옵션 %s는 문자열이어야 합니다", k); goto done; }
-            const char *sv = v.as.s->chars;
-            if (strcmp(k, "model") == 0)           { args_add(&args, "--model"); args_add(&args, sv); }
-            else if (strcmp(k, "system") == 0)     { args_add(&args, "--append-system-prompt"); args_add(&args, sv); }
-            else if (strcmp(k, "permission") == 0) { args_add(&args, "--permission-mode"); args_add(&args, sv); }
-            else if (strcmp(k, "dir") == 0)        dir = sv;
-            else if (strcmp(k, "input") == 0)      { input = sv; input_len = v.as.s->len; }
-            else {
-                nerr("claude(): 알 수 없는 옵션 '%s' (model, system, tools, dir, input, permission, bare)", k);
-                goto done;
-            }
-        }
-    }
-    args_add(&args, "--");                      /* 프롬프트가 '-'로 시작해도 옵션으로 오인하지 않게 */
-    args_add(&args, a[0].as.s->chars);
+    if (!text_mode) { args_add(&args, "--json-schema"); args_add(&args, schema); }
+    if (ag->bare) args_add(&args, "--bare");
+    if (ag->tools && *ag->tools) { args_add(&args, "--allowedTools"); args_add(&args, ag->tools); }
+    if (ag->system)     { args_add(&args, "--append-system-prompt"); args_add(&args, ag->system); }
+    if (ag->permission) { args_add(&args, "--permission-mode"); args_add(&args, ag->permission); }
+    agent_args_end(ag, &args, prompt->p);
 
     int status = 0;
-    const char *e = spawn_capture(args.v, dir, input, input_len, &so, &se, &status);
-    if (e) { nerr("claude(): %s", e); goto done; }
+    const char *e = spawn_capture(args.v, ag->dir, NULL, 0, &so, &se, &status);
+    if (e) { nerr("%s", e); goto done; }
 
     Value res;
     const char *je;
     if (so.len == 0 || !json_decode(so.p, so.len, &res, &je)) {
-        while (se.len && (se.p[se.len - 1] == '\n' || se.p[se.len - 1] == '\r')) se.p[--se.len] = '\0';
-        while (so.len && (so.p[so.len - 1] == '\n' || so.p[so.len - 1] == '\r')) so.p[--so.len] = '\0';
+        trim_end(&se);
+        trim_end(&so);
         if (status == 127 || status == 126)
-            nerr("claude(): %.300s — Claude Code 설치 여부나 MYNA_CLAUDE 환경 변수를 확인하세요",
-                 se.len ? se.p : exe);
+            nerr("%.300s — Claude Code가 설치되어 있는지, 옵션 cmd가 맞는지 확인하세요", se.len ? se.p : args.v[0]);
         else
-            nerr("claude(): Claude Code가 알 수 없는 출력을 냈습니다 (종료 코드 %d): %.300s",
+            nerr("Claude Code가 알 수 없는 출력을 냈습니다 (종료 코드 %d): %.300s",
                  status, se.len ? se.p : (so.p ? so.p : ""));
         goto done;
     }
-    if (res.t != V_MAP) { nerr("claude(): Claude Code의 출력 형식이 예상과 다릅니다"); goto done; }
+    if (res.t != V_MAP) { nerr("Claude Code의 출력 형식이 예상과 다릅니다"); goto done; }
     tmp_push(res);                              /* 아래에서 객체를 만들 수 있으므로 보호 */
 
     Value is_err = NIL_V, result = NIL_V, structured;
     map_get_cstr(res.as.m, "is_error", &is_err);
     map_get_cstr(res.as.m, "result", &result);
     if ((is_err.t == V_BOOL && is_err.as.b) || status != 0) {
-        nerr("claude(): Claude Code 오류: %.600s",
+        nerr("Claude Code 오류: %.600s",
              result.t == V_STR ? result.as.s->chars : (se.len ? se.p : "알 수 없는 오류"));
-        tmp_pop();
-        goto done;
-    }
-    if (text_mode) {
-        if (result.t != V_STR) { nerr("claude(): 답이 비어 있습니다"); tmp_pop(); goto done; }
-        *out = result;
+    } else if (text_mode) {
+        if (result.t != V_STR) nerr("답이 비어 있습니다");
+        else { *out = result; ok = true; }
+    } else if (!map_get_cstr(res.as.m, "structured_output", &structured) || structured.t != V_MAP) {
+        nerr("에이전트가 지정한 형식으로 답하지 않았습니다. 받은 답: %.400s",
+             result.t == V_STR ? result.as.s->chars : "(없음)");
     } else {
-        Value v;
-        if (!map_get_cstr(res.as.m, "structured_output", &structured) || structured.t != V_MAP ||
-            !map_get_cstr(structured.as.m, "value", &v)) {
-            nerr("claude(): Claude가 지정한 형식으로 답하지 않았습니다. 받은 답: %.400s",
-                 result.t == V_STR ? result.as.s->chars : "(없음)");
-            tmp_pop();
-            goto done;
-        }
-        if (!type_matches(v, spec)) {
-            Buf jb = {0};
-            buf_json(&jb, v, 0);
-            nerr("claude(): 받은 결과가 지정한 유형과 맞지 않습니다: %.400s", jb.p ? jb.p : "");
-            free(jb.p);
-            tmp_pop();
-            goto done;
-        }
-        *out = v;
+        ok = agent_typed(structured, spec, out);
     }
     tmp_pop();
-    ok = true;
 
 done:
-    free(schema.p);
-    free(tools.p);
     free(so.p);
     free(se.p);
     free(args.v);
@@ -3045,156 +3085,104 @@ done:
     return ok;
 }
 
-/* ---------- Codex CLI 연동 ----------
- * codex(프롬프트, [유형], [옵션])     유형 쓰는 법은 claude()와 같다
- * 옵션:  model, system, dir, input, sandbox("read-only" | "workspace-write" | "danger-full-access")
- *
- * 내부에서는 codex exec --output-schema <파일> -o <파일> - 를 실행한다.
- * 프롬프트는 표준 입력으로 넘기고, 마지막 답은 -o 로 지정한 임시 파일에서 읽는다.
- * 실행 파일은 환경 변수 MYNA_CODEX로 바꿀 수 있다 (기본: codex). */
-static bool n_codex(int argc, Value *a, Value *out) {
-    if (argc < 1 || argc > 3) return nerr("codex(): codex(프롬프트, [유형], [옵션]) 형태로 써야 합니다");
-    if (a[0].t != V_STR) return nerr("codex(): 프롬프트는 문자열이어야 합니다");
-    Value spec = argc >= 2 ? a[1] : NIL_V;
-    bool text_mode = spec.t == V_NIL || (spec.t == V_STR && strcmp(spec.as.s->chars, "string") == 0);
-    Map *opt = NULL;
-    if (argc == 3) {
-        if (a[2].t != V_MAP) return nerr("codex(): 옵션은 맵이어야 합니다 (예: {model: \"gpt-5\"})");
-        opt = a[2].as.m;
-    }
+/* 에이전트가 쓴 글에서 JSON 꺼내기: 그대로 읽어 보고, 안 되면 코드 블록 표시나 앞뒤 말을 걷어낸다 */
+static bool agent_parse_json(const char *s, int n, Value *out) {
+    const char *e;
+    if (json_decode(s, n, out, &e)) return true;
+    int a = 0, z = n;
+    while (a < z && s[a] != '{' && s[a] != '[') a++;
+    while (z > a && s[z - 1] != '}' && s[z - 1] != ']') z--;
+    return z > a && json_decode(s + a, z - a, out, &e);
+}
 
+/* ----- 그 밖의 CLI (codex, gemini, cli): 표준 출력이 곧 답이다 -----
+ * 유형은 프롬프트 끝에 JSON Schema로 적어 알리고, 돌아온 글에서 JSON을 꺼내 읽는다.
+ * system 옵션은 따로 넘길 길이 없으므로 프롬프트 앞에 붙인다. */
+static bool agent_cli(const Agent *ag, Buf *prompt, Value spec, bool text_mode, const char *schema, Value *out) {
     bool ok = false;
-    Buf schema = {0}, prompt = {0}, so = {0}, se = {0}, ans = {0};
+    Buf full = {0}, so = {0}, se = {0};
     Args args = {0};
     char *exe_abs = NULL;
-    const char *dir = NULL, *model = NULL, *sandbox = NULL, *system = NULL, *input = NULL;
-    int input_len = 0;
-    char schemapath[] = "/tmp/myna-schema-XXXXXX", outpath[] = "/tmp/myna-out-XXXXXX";
-    bool have_schema = false, have_out = false;
 
-    if (opt) {
-        for (int i = 0; i < opt->count; i++) {
-            Entry *en = &opt->entries[i];
-            if (en->key.t == V_UNDEF) continue;
-            if (en->key.t != V_STR) { nerr("codex(): 옵션 이름은 문자열이어야 합니다"); goto done; }
-            const char *k = en->key.as.s->chars;
-            Value v = en->val;
-            if (strcmp(k, "tools") == 0 || strcmp(k, "permission") == 0 || strcmp(k, "bare") == 0) {
-                nerr("codex(): 옵션 %s는 claude()에서만 쓸 수 있습니다. codex()에서는 sandbox로 권한을 정합니다", k);
-                goto done;
-            }
-            if (v.t != V_STR) { nerr("codex(): 옵션 %s는 문자열이어야 합니다", k); goto done; }
-            const char *sv = v.as.s->chars;
-            if (strcmp(k, "model") == 0)        model = sv;
-            else if (strcmp(k, "sandbox") == 0) sandbox = sv;
-            else if (strcmp(k, "system") == 0)  system = sv;
-            else if (strcmp(k, "dir") == 0)     dir = sv;
-            else if (strcmp(k, "input") == 0)   { input = sv; input_len = v.as.s->len; }
-            else {
-                nerr("codex(): 알 수 없는 옵션 '%s' (model, system, dir, input, sandbox)", k);
-                goto done;
-            }
-        }
+    if (ag->system) { buf_str(&full, ag->system); buf_str(&full, "\n\n"); }
+    buf_add(&full, prompt->p, prompt->len);
+    if (!text_mode) {
+        buf_str(&full, "\n\n답은 아래 JSON Schema에 맞는 JSON 객체 하나로만 하세요. "
+                       "설명이나 코드 블록 표시는 붙이지 마세요.\nJSON Schema: ");
+        buf_str(&full, schema);
+    }
+    agent_args(ag, &args, &exe_abs);
+    agent_args_end(ag, &args, full.p);
+
+    int status = 0;
+    const char *e = spawn_capture(args.v, ag->dir, NULL, 0, &so, &se, &status);
+    if (e) { nerr("%s", e); goto done; }
+    trim_end(&se);
+    trim_end(&so);
+    if (status == 127 || status == 126) {
+        nerr("%.300s — 프로그램이 설치되어 있는지, 옵션 cmd가 맞는지 확인하세요", se.len ? se.p : args.v[0]);
+    } else if (status != 0) {
+        nerr("%.100s 실행이 실패했습니다 (종료 코드 %d): %.500s", args.v[0], status, se.len ? se.p : (so.p ? so.p : ""));
+    } else if (so.len == 0) {
+        nerr("답이 비어 있습니다%s%.500s", se.len ? ": " : "", se.len ? se.p : "");
+    } else if (text_mode) {
+        *out = STR_V(str_new(so.p, so.len));
+        ok = true;
+    } else {
+        Value v;
+        if (!agent_parse_json(so.p, so.len, &v))
+            nerr("에이전트가 지정한 형식(JSON)으로 답하지 않았습니다. 받은 답: %.400s", so.p);
+        else
+            ok = agent_typed(v, spec, out);
     }
 
-    /* 표준 입력으로 넘길 내용: [system] + 프롬프트 + [input] */
-    if (system) { buf_str(&prompt, system); buf_str(&prompt, "\n\n"); }
-    buf_add(&prompt, a[0].as.s->chars, a[0].as.s->len);
-    if (input) { buf_str(&prompt, "\n\n"); buf_add(&prompt, input, input_len); }
+done:
+    free(full.p);
+    free(so.p);
+    free(se.p);
+    free(args.v);
+    free(exe_abs);
+    return ok;
+}
 
-    /* 결과 유형은 {"value": 유형} 객체로 감싼 JSON Schema 파일로 넘긴다 */
+static bool n_agent(int argc, Value *a, Value *out) {
+    const Agent *ag = &agents[(int)a[0].as.n];
+    Value spec = a[1];
+    bool text_mode = spec.t == V_NIL || (spec.t == V_STR && strcmp(spec.as.s->chars, "string") == 0);
+    bool ok = false;
+    Buf prompt = {0}, schema = {0};
+
+    /* 프롬프트 조각 잇기: 문자열은 그대로, 리스트와 맵은 JSON으로, 나머지는 print처럼 */
+    for (int i = 2; i < argc; i++) {
+        Value v = a[i];
+        if (v.t == V_STR) buf_add(&prompt, v.as.s->chars, v.as.s->len);
+        else if (v.t == V_LIST || v.t == V_MAP) {
+            const char *e = buf_json(&prompt, v, 0);
+            if (e) { nerr("프롬프트의 ${식}에 넣을 수 없는 값입니다: %s", e); goto done; }
+        } else buf_value(&prompt, v, false, 0);
+    }
+    if (prompt.len == 0) { nerr("프롬프트가 비어 있습니다"); goto done; }
+    if ((int)strlen(prompt.p) != prompt.len) { nerr("프롬프트에 NUL 문자를 넣을 수 없습니다"); goto done; }
+
+    /* 결과 유형은 {"value": 유형} 객체로 감싼다 (최상위는 객체여야 하므로) */
     if (!text_mode) {
         buf_str(&schema, "{\"type\":\"object\",\"properties\":{\"value\":");
         const char *e = type_schema(&schema, spec, 0);
-        if (e) { nerr("codex(): %s", e); goto done; }
+        if (e) { nerr("%s", e); goto done; }
         buf_str(&schema, "},\"required\":[\"value\"],\"additionalProperties\":false}");
-        int fd = mkstemp(schemapath);
-        if (fd < 0) { nerr("codex(): 임시 파일을 만들 수 없습니다"); goto done; }
-        have_schema = true;
-        for (int w = 0; w < schema.len;) {
-            ssize_t r = write(fd, schema.p + w, schema.len - w);
-            if (r < 0 && errno == EINTR) continue;
-            if (r <= 0) { close(fd); nerr("codex(): 임시 파일에 쓸 수 없습니다"); goto done; }
-            w += (int)r;
-        }
-        close(fd);
     }
-    int ofd = mkstemp(outpath);
-    if (ofd < 0) { nerr("codex(): 임시 파일을 만들 수 없습니다"); goto done; }
-    have_out = true;
 
-    const char *exe = getenv("MYNA_CODEX");
-    if (!exe || !*exe) exe = "codex";
-    if (strchr(exe, '/') && exe[0] != '/') {
-        exe_abs = realpath(exe, NULL);
-        if (exe_abs) exe = exe_abs;
-    }
-    args_add(&args, exe);
-    args_add(&args, "exec");
-    args_add(&args, "--skip-git-repo-check");
-    args_add(&args, "--ephemeral");
-    args_add(&args, "--color");
-    args_add(&args, "never");
-    if (model)   { args_add(&args, "--model"); args_add(&args, model); }
-    if (sandbox) { args_add(&args, "--sandbox"); args_add(&args, sandbox); }
-    if (!text_mode) { args_add(&args, "--output-schema"); args_add(&args, schemapath); }
-    args_add(&args, "--output-last-message");
-    args_add(&args, outpath);
-    args_add(&args, "-");                       /* 프롬프트는 표준 입력에서 읽는다 */
-
-    int status = 0;
-    const char *e = spawn_capture(args.v, dir, prompt.p ? prompt.p : "", prompt.len, &so, &se, &status);
-    if (e) { close(ofd); nerr("codex(): %s", e); goto done; }
-    read_all(ofd, &ans);
-    close(ofd);
-    while (ans.len && (ans.p[ans.len - 1] == '\n' || ans.p[ans.len - 1] == '\r')) ans.p[--ans.len] = '\0';
-    while (se.len && (se.p[se.len - 1] == '\n' || se.p[se.len - 1] == '\r')) se.p[--se.len] = '\0';
-
-    if (status == 127 || status == 126) {
-        nerr("codex(): %.300s — Codex CLI 설치 여부나 MYNA_CODEX 환경 변수를 확인하세요", se.len ? se.p : exe);
-        goto done;
-    }
-    if (status != 0) {
-        /* 오류 내용은 보통 표준 오류의 끝부분에 있다 */
-        const char *tail = se.len > 600 ? se.p + se.len - 600 : (se.len ? se.p : "알 수 없는 오류");
-        while (((unsigned char)*tail & 0xC0) == 0x80) tail++;      /* 한글 글자 중간에서 자르지 않게 */
-        nerr("codex(): Codex 오류 (종료 코드 %d): %s", status, tail);
-        goto done;
-    }
-    if (ans.len == 0) { nerr("codex(): 답이 비어 있습니다"); goto done; }
-
-    if (text_mode) {
-        *out = STR_V(str_new(ans.p, ans.len));
-    } else {
-        Value res, v;
-        const char *je;
-        if (!json_decode(ans.p, ans.len, &res, &je) || res.t != V_MAP || !map_get_cstr(res.as.m, "value", &v)) {
-            nerr("codex(): Codex가 지정한 형식으로 답하지 않았습니다. 받은 답: %.400s", ans.p);
-            goto done;
-        }
-        if (!type_matches(v, spec)) {
-            tmp_push(res);
-            Buf jb = {0};
-            buf_json(&jb, v, 0);
-            nerr("codex(): 받은 결과가 지정한 유형과 맞지 않습니다: %.400s", jb.p ? jb.p : "");
-            free(jb.p);
-            tmp_pop();
-            goto done;
-        }
-        *out = v;
-    }
-    ok = true;
-
+    if (prompt.len > 100000) { nerr("프롬프트가 너무 깁니다 (10만 바이트까지)"); goto done; }
+    ok = ag->kind->claude ? agent_claude(ag, &prompt, spec, text_mode, schema.p, out)
+                          : agent_cli(ag, &prompt, spec, text_mode, schema.p, out);
 done:
-    if (have_schema) unlink(schemapath);
-    if (have_out) unlink(outpath);
-    free(schema.p);
+    if (!ok) {                                  /* 어느 에이전트에서 난 오류인지 앞에 붙인다 */
+        char msg[sizeof nerr_msg];
+        snprintf(msg, sizeof msg, "%s", nerr_msg);
+        snprintf(nerr_msg, sizeof nerr_msg, "agent(%s): %s", ag->name, msg);
+    }
     free(prompt.p);
-    free(so.p);
-    free(se.p);
-    free(ans.p);
-    free(args.v);
-    free(exe_abs);
+    free(schema.p);
     return ok;
 }
 
@@ -3222,17 +3210,17 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-d") == 0) dump = true;
         else if (strcmp(argv[i], "--gc-stress") == 0) gc_stress = true;
+        else if (strcmp(argv[i], "--manual-gc") == 0) gc_manual = true;
         else path = argv[i];
     }
-    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] 파일.myn\n"); return 64; }
+    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] [--manual-gc] 파일.myn\n"); return 64; }
 
     static const struct { const char *name; NativeFn fn; } natives[] = {
         {"clock", n_clock}, {"sqrt", n_sqrt}, {"floor", n_floor}, {"len", n_len},
         {"push", n_push}, {"pop", n_pop}, {"remove", n_remove}, {"keys", n_keys},
         {"values", n_values}, {"str", n_str}, {"num", n_num}, {"type", n_type},
         {"join", n_join}, {"split", n_split}, {"input", n_input},
-        {"to_json", n_to_json}, {"from_json", n_from_json}, {"claude", n_claude},
-        {"codex", n_codex},
+        {"to_json", n_to_json}, {"from_json", n_from_json}, {"gc", n_gc},
     };
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);
 

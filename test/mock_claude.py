@@ -39,8 +39,6 @@ elif prompt == "ARGS":
     out["result"] = json.dumps(argv, ensure_ascii=False)
 elif prompt == "PWD":
     out["result"] = os.getcwd()
-elif prompt == "STDIN":
-    out["result"] = sys.stdin.read()
 elif prompt == "BADFORMAT":
     out["result"] = "형식을 지키지 않은 답"
 elif prompt == "WRONGTYPE":
