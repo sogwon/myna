@@ -6,34 +6,34 @@ agent 탐색자 = claude {dir: ".", tools: ["Read", "Grep", "Glob"]}
 # agent 제미니 = gemini {model: "<모델 이름>"}        # Gemini CLI가 설치되어 있을 때
 
 # 1) 그냥 물어보기 → 문자열
-print agent /* Myna라는 프로그래밍 언어 이름에 어울리는 한 줄 소개를 써줘 */
+print(ask() /* Myna라는 프로그래밍 언어 이름에 어울리는 한 줄 소개를 써줘 */)
 
 # 2) 받을 유형을 정하기
 let 리뷰 = "배송은 느렸지만 품질은 최고예요"
-let 감정 = agent(claude) -> "긍정"|"부정"|"중립" /* 이 리뷰의 감정은? ${리뷰} */
-if 감정 == "긍정" { print "좋은 리뷰" }
+let 감정 = ask(claude) -> ["긍정", "부정", "중립"] /* 이 리뷰의 감정은? ${리뷰} */
+if 감정 == "긍정" { print("좋은 리뷰") }
 
-let 합 = agent -> int /* 1부터 100까지 3의 배수의 합은? */
-print 합 + 1                       # 진짜 숫자라서 바로 계산 가능
+let 합 = ask() -> int /* 1부터 100까지 3의 배수의 합은? */
+print(합 + 1)                       # 진짜 숫자라서 바로 계산 가능
 
 # 3) 구조화된 결과 → 맵과 리스트
-let 일정 = agent -> [{시간: string, 장소: string, 메모: string}] /*
+let 일정 = ask() -> [{시간: string, 장소: string, 메모: string}] /*
   서울 1박 2일 여행 일정을 짜줘.
   하루에 세 곳 이하로.
 */
 for 항목 in 일정 {
-  print 항목.시간, "-", 항목.장소
+  print(항목["시간"], "-", 항목["장소"])
 }
 
 # 4) 다른 에이전트 부르기: 작업 폴더와 허용 도구를 정해 둔 에이전트
-let 파일들 = agent(탐색자) -> [string] /* 이 프로젝트에서 테스트가 없는 소스 파일을 찾아줘 */
-print len(파일들), "개 파일에 테스트가 없습니다"
+let 파일들 = ask(탐색자) -> [string] /* 이 프로젝트에서 테스트가 없는 소스 파일을 찾아줘 */
+print(len(파일들), "개 파일에 테스트가 없습니다")
 
 # 5) 값 넣기: ${식}
 let 로그 = "ERROR db timeout\nWARN slow query\nERROR db timeout\n"
-let 요약 = agent -> [{종류: string, 횟수: int}] /*
+let 요약 = ask() -> [{종류: string, 횟수: int}] /*
   이 로그에서 오류 종류별 횟수를 세줘.
 
   ${로그}
 */
-print to_json(요약)
+print(to_json(요약))

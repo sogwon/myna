@@ -8,51 +8,51 @@ agent 코덱스 = codex {cmd: "test/mock_cli.py", model: "모델A"}
 agent 제미니 = gemini {cmd: "test/mock_cli.py", system: "[시스템] 짧게 답해", dir: "/tmp"}
 agent 내것 = cli {cmd: "test/mock_cli.py", args: ["--quiet", "-x"]}
 
-# 기본 에이전트(처음 선언한 '모의')를 쓰는 세 가지 표기
-print agent /* Myna를 한 문장으로 소개해줘 */
-print agent() -> number /* 1부터 10까지의 합은? */
-print agent -> int /* 소수 개수는? */
+# 기본 에이전트(처음 선언한 '모의') 쓰기: 이름을 비운 ask()
+print(ask() /* Myna를 한 문장으로 소개해줘 */)
+print(ask() -> number /* 1부터 10까지의 합은? */)
+print(ask() -> int /* 소수 개수는? */)
 
 # 유형
-print agent(모의) -> bool /* 이 문장은 질문인가? */
-print agent(모의) -> "긍정"|"부정"|"중립" /* 이 리뷰의 감정은? */
-print agent(모의) -> [string] /* 과일 이름 몇 개 */
-let 사람 = agent(모의) -> {이름: string, 나이: int, 취미: [string], 성향: "내향"|"외향", 별명: string?} /*
+print(ask(모의) -> bool /* 이 문장은 질문인가? */)
+print(ask(모의) -> ["긍정", "부정", "중립"] /* 이 리뷰의 감정은? */)
+print(ask(모의) -> [string] /* 과일 이름 몇 개 */)
+let 사람 = ask(모의) -> {이름: string, 나이: int, 취미: [string], 성향: ["내향", "외향"], 별명: string?} /*
   가상의 인물 하나
 */
-print 사람, 사람.이름, type(사람.나이)
-print agent(모의) -> [[number]] /* 행렬 */
+print(사람, 사람["이름"], type(사람["나이"]))
+print(ask(모의) -> [[number]] /* 행렬 */)
 
 # 여러 줄, 값 넣기, 글자 그대로 쓰기
 let 이름 = "민지"
 let 점수 = [90, 85.5]
-print agent(모의) /*
+print(ask(모의) /*
   ${이름}의 점수는 ${점수}이고
     평균은 ${(점수[0] + 점수[1]) / 2}입니다.
 
   JSON 예: {"a": {"b": 1}}  비용: \${5}  닫는 표시: \*/  중괄호: { } }
-*/
-print agent(모의) /* -로 시작하지 않아도 ${{키: "값"}} 맵은 JSON */
-print agent(모의) /* ${이름}${이름} */
+*/)
+print(ask(모의) /* -로 시작하지 않아도 ${{"키": "값"}} 맵은 JSON */)
+print(ask(모의) /* ${이름}${이름} */)
 
 # 식 안에서 쓰기
-fn 감정(리뷰: string) -> "긍정"|"부정"|"중립" {
-  return agent -> "긍정"|"부정"|"중립" /* 이 리뷰의 감정은? ${리뷰} */
+fn 감정(리뷰: string) -> ["긍정", "부정", "중립"] {
+  return ask() -> ["긍정", "부정", "중립"] /* 이 리뷰의 감정은? ${리뷰} */
 }
-if 감정("배송은 느렸지만 품질은 최고예요") == "긍정" { print "좋은 리뷰" }
-print len(agent -> [string] /* 과일 */) + 1
+if 감정("배송은 느렸지만 품질은 최고예요") == "긍정" { print("좋은 리뷰") }
+print(len(ask() -> [string] /* 과일 */) + 1)
 
 # 선언한 옵션이 실행 인자로 제대로 넘어가는지
-print from_json(agent(옵션) /* ARGS */)
-print agent(폴더) /* PWD */
+print(from_json(ask(옵션) /* ARGS */))
+print(ask(폴더) /* PWD */)
 
 # 표준 출력으로 답하는 CLI 에이전트 (codex, gemini, cli)
-print agent(코덱스) /* Myna를 한 문장으로 소개해줘 */
-print agent(코덱스) -> int /* 소수 개수는? */
-print agent(제미니) -> {이름: string, 취미: [string], 성향: "내향"|"외향"} /* 가상의 인물 하나 */
-print agent(내것) -> [string] /* 과일 이름 몇 개 */
-print from_json(agent(코덱스) /* ARGS */)
-print from_json(agent(제미니) /* ARGS */)
-print from_json(agent(내것) /* ARGS */)
-print agent(제미니) /* PWD */
-print agent(제미니) /* 안녕 */
+print(ask(코덱스) /* Myna를 한 문장으로 소개해줘 */)
+print(ask(코덱스) -> int /* 소수 개수는? */)
+print(ask(제미니) -> {이름: string, 취미: [string], 성향: ["내향", "외향"]} /* 가상의 인물 하나 */)
+print(ask(내것) -> [string] /* 과일 이름 몇 개 */)
+print(from_json(ask(코덱스) /* ARGS */))
+print(from_json(ask(제미니) /* ARGS */))
+print(from_json(ask(내것) /* ARGS */))
+print(ask(제미니) /* PWD */)
+print(ask(제미니) /* 안녕 */)

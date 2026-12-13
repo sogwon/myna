@@ -6,8 +6,8 @@ fn fib(n) {
 }
 
 let 시작 = clock()
-print "fib(30) =", fib(30)
-print "걸린 시간:", clock() - 시작, "초"
+print("fib(30) =", fib(30))
+print("걸린 시간:", clock() - 시작, "초")
 
 # for 범위 반복 (끝은 포함하지 않음)
 fn sum_to(n) {
@@ -17,17 +17,17 @@ fn sum_to(n) {
   }
   return total
 }
-print "1부터 100까지 합:", sum_to(100)
+print("1부터 100까지 합:", sum_to(100))
 
 # while, if / else if / else, and / or / not
 let i = 0
 while i < 5 {
   if i % 2 == 0 and i != 4 {
-    print "짝수:", i
+    print("짝수:", i)
   } else if i == 4 {
-    print "마지막:", i
+    print("마지막:", i)
   } else {
-    print "홀수:", i
+    print("홀수:", i)
   }
   i = i + 1
 }
@@ -44,9 +44,9 @@ let count = 0
 for n in 0..10000 {
   if is_prime(n) { count = count + 1 }
 }
-print "10000 미만 소수 개수:", count
+print("10000 미만 소수 개수:", count)
 
 # 문자열 이어붙이기 (숫자도 자동 변환)
 let 이름 = "Myna"
-print "안녕, " + 이름 + "! 버전 " + 0.1
-print not false, nil == nil, 3 / 2
+print("안녕, " + 이름 + "! 버전 " + 0.1)
+print(not false, nil == nil, 3 / 2)

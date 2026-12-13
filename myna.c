@@ -15,18 +15,29 @@
  *   - for x in 리스트/맵/문자열, break, continue
  *   - 복합 대입 += -= *= /=, 포함 검사 x in y
  *   - 마크-스윕 가비지 컬렉터 (문자열, 리스트, 맵)
- *   - 내장 함수: len push pop remove keys values str num type join split input
+ *   - 내장 함수: len type split input args log sleep
+ *   - 리스트/맵의 메서드: push remove sort sort_by_value (리스트와 맵 공통), shift pop (리스트만)
+ *     리스트의 없는 자리 읽기 xs[9]는 맵의 없는 키처럼 nil
+ *     점 형태로만 부른다 (리스트/맵에는 +를 쓰지 않는다. remove, keys, values는 없앰)
  *   - 합친 명령어: n - 1 → SUB_K, if n < 2 → JLT_K, x = ... → SET_*_POP
  *   - to_json / from_json
  *
  * v0.3에서 추가된 것:
  *   - 선택적 유형 표기: let 나이: int = 29,  fn f(a: [string]) -> {이름: string} { }
- *     유형: int number string bool any list map fn, [T], {키: T}, "a"|"b", T?
+ *     유형: int number string bool any list map fn, [T], {키: T}, ["a", "b"](이 중 하나), T?
  *     유형을 적은 변수·매개변수·반환값은 실행 중에 검사한다 (적지 않으면 예전과 같음)
- *   - AI 에이전트: 파일 맨 위에서 선언하고, 프롬프트 블록으로 부른다
+ *   - AI 에이전트: 파일 맨 위에서 agent로 선언하고, ask와 프롬프트 블록으로 부른다
  *       agent claude                            처음 선언한 에이전트가 기본값
  *       agent 검토자 = codex {model: "..."}
- *       let n = agent(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
+ *       let n = ask(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
+ *   - free 이름: 변수를 명시적으로 해제한다 (값은 다음 GC 때 회수)
+ *   - 호출은 반드시 괄호를 붙인다: print(값, ...), ask(), ask(이름)
+ *   - 대괄호 안과 맵의 키는 일반 식이다: m["이름"], m[변수], xs[i + 1], {"이름": 값, 변수: 값}
+ *     (m.이름 표기는 없앰. 키 자리의 ${ }도 없앰)
+ *   - 문자열 안의 ${식}은 그 자리에 식의 값을 넣는다: "합: ${x}"
+ *     (유형 표기의 키는 이름 그대로 적는다: {이름: string})
+ *   - 유형 이름을 함수처럼 부르면 값을 그 유형으로 바꾼다: string(x), number(x), int(x), bool(x), list(x), map(x)
+ *     (str, num, join은 없앰. join(xs, 구분자)는 string(xs, 구분자))
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -115,6 +126,7 @@ static int nfns, cfns;
 /* 전역 변수: 이름은 컴파일할 때 번호로 바뀌고, 실행 중에는 gvals 배열만 쓴다 */
 static char **gnames;
 static Value *gvals;
+static unsigned char *gfreed;  /* free로 해제한 전역 변수인지 (오류 메시지를 구분하려고 둔다) */
 static Value *gtypes;       /* 전역 변수의 유형 (컴파일 시점에만 사용, 없으면 V_UNDEF) */
 static int nglobals, cglobals;
 
@@ -204,7 +216,15 @@ static void list_push(List *l, Value v) {
     l->items[l->count++] = v;
 }
 
-static bool values_equal(Value a, Value b) {
+/* 두 값이 같은지. 리스트와 맵은 내용을 비교한다:
+ *   리스트: 길이가 같고 같은 자리의 원소가 모두 같다
+ *   맵:     키가 같고 키마다 값이 같다 (넣은 순서는 따지지 않는다)
+ * 자기 자신을 담은 값처럼 끝없이 깊은 경우에는 같은 객체일 때만 같다고 본다 */
+#define EQ_DEPTH_MAX 200
+static bool map_get(Map *m, Value k, Value *out);
+static bool values_equal_d(Value a, Value b, int depth);
+static bool values_equal(Value a, Value b) { return values_equal_d(a, b, 0); }
+static bool values_equal_d(Value a, Value b, int depth) {
     if (a.t != b.t) return false;
     switch (a.t) {
     case V_NIL:    return true;
@@ -213,8 +233,26 @@ static bool values_equal(Value a, Value b) {
     case V_STR:    return a.as.s == b.as.s ||
                           (a.as.s->len == b.as.s->len && a.as.s->hash == b.as.s->hash &&
                            memcmp(a.as.s->chars, b.as.s->chars, a.as.s->len) == 0);
-    case V_LIST:   return a.as.l == b.as.l;       /* 리스트와 맵은 같은 객체일 때만 같다 */
-    case V_MAP:    return a.as.m == b.as.m;
+    case V_LIST: {
+        List *x = a.as.l, *y = b.as.l;
+        if (x == y) return true;
+        if (x->count != y->count || depth >= EQ_DEPTH_MAX) return false;
+        for (int i = 0; i < x->count; i++)
+            if (!values_equal_d(x->items[i], y->items[i], depth + 1)) return false;
+        return true;
+    }
+    case V_MAP: {
+        Map *x = a.as.m, *y = b.as.m;
+        if (x == y) return true;
+        if (x->live != y->live || depth >= EQ_DEPTH_MAX) return false;
+        for (int i = 0; i < x->count; i++) {
+            Value other;
+            if (x->entries[i].key.t == V_UNDEF) continue;
+            if (!map_get(y, x->entries[i].key, &other)) return false;
+            if (!values_equal_d(x->entries[i].val, other, depth + 1)) return false;
+        }
+        return true;
+    }
     case V_FN:     return a.as.f == b.as.f;
     case V_NATIVE: return a.as.nat == b.as.nat;
     default:       return false;
@@ -223,6 +261,38 @@ static bool values_equal(Value a, Value b) {
 
 /* 맵 키로 쓸 수 있는 값: 문자열, 숫자, 불리언 */
 static bool valid_key(Value k) { return k.t == V_STR || k.t == V_NUM || k.t == V_BOOL; }
+
+/* 예약어(if, let, list, ...)와 같은 글자는 맵의 키로 쓸 수 없다.
+ * 맵을 만들 때, m[키] = 값으로 넣을 때, JSON을 읽을 때 모두 검사한다 */
+static bool is_reserved_word(const char *s, int n);
+static bool reserved_key_value(Value k) {
+    if (k.t != V_STR) return false;
+    Str *s = k.as.s;
+    /* 빠른 거름: 예약어는 영문 소문자 2~8자이고, 첫 글자마다 가능한 길이가 정해져 있다 (비트 n = 길이 n) */
+    static const uint16_t lens[26] = {
+        ['a' - 'a'] = 1 << 3 | 1 << 5,          /* and any ask agent */
+        ['b' - 'a'] = 1 << 4 | 1 << 5,          /* bool break */
+        ['c' - 'a'] = 1 << 8,                   /* continue */
+        ['e' - 'a'] = 1 << 4,                   /* else */
+        ['f' - 'a'] = 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5,   /* fn for free false */
+        ['i' - 'a'] = 1 << 2 | 1 << 3,          /* if in int */
+        ['l' - 'a'] = 1 << 3 | 1 << 4,          /* let list */
+        ['m' - 'a'] = 1 << 3,                   /* map */
+        ['n' - 'a'] = 1 << 3 | 1 << 6,          /* nil not number */
+        ['o' - 'a'] = 1 << 2,                   /* or */
+        ['p' - 'a'] = 1 << 5,                   /* print */
+        ['r' - 'a'] = 1 << 6,                   /* return */
+        ['s' - 'a'] = 1 << 6,                   /* string */
+        ['t' - 'a'] = 1 << 4,                   /* true */
+        ['w' - 'a'] = 1 << 5,                   /* while */
+    };
+    unsigned c = (unsigned char)s->chars[0] - 'a';
+    if (s->len > 8 || c >= 26 || !(lens[c] >> s->len & 1)) return false;
+    return is_reserved_word(s->chars, s->len);
+}
+#define RESERVED_KEY_MSG "예약어 '%s'는 맵의 키로 쓸 수 없습니다"
+/* 에이전트 CLI가 낸 출력의 겉봉투를 읽을 때는 검사를 잠시 끈다 (알맹이는 꺼낸 뒤에 따로 검사한다) */
+static bool json_allow_reserved;
 
 static uint32_t hash_value(Value k) {
     switch (k.t) {
@@ -442,6 +512,67 @@ static void buf_value(Buf *b, Value v, bool quote, int depth) {
     case V_NATIVE: buf_str(b, "<내장 함수>"); break;
     default:       buf_str(b, "<undefined>"); break;
     }
+}
+
+/* ---------- 로그 파일 ----------
+ * 실행하는 동안 화면에 오간 것을 로그 파일에도 그대로 남긴다. 일시는 시작과 종료 줄에만 적는다:
+ *
+ *   # 스크립트파일명
+ *   (빈 줄)
+ *   (yyyy-mm-dd hh:mm:ss 시작)
+ *   (빈 줄)
+ *   print()가 출력한 줄, input()의 안내 글과 입력받은 글, 오류 메시지 — 화면에 나온 그대로
+ *   log(값, ...)로 남긴 줄 — 화면에는 없고 로그에만
+ *   [ask] 에이전트이름: 보낸 프롬프트 (100자까지, 넘으면 말줄임표)
+ *   [answer] 에이전트이름: 돌려받은 결과
+ *   (빈 줄)
+ *   (yyyy-mm-dd hh:mm:ss 종료)
+ *
+ * 앞선 실행의 기록이 있으면 "# 스크립트파일명" 앞에 빈 줄을 하나 둔다.
+ * 로그 파일은 --log 경로 로 정하고, 정하지 않으면 스크립트 이름의 .myn을 .log로 바꾼 파일이다.
+ * 파일은 처음 쓸 때 열고, 실행할 때마다 뒤에 이어 쓴다. 열 수 없으면 한 번 알리고 기록을 끈다 */
+static char *log_path;
+static const char *log_script = "";             /* 실행 중인 스크립트 파일 이름 (폴더 제외) */
+static FILE *log_file;
+static bool log_off;
+static void log_stamp(const char *what) {        /* "(yyyy-mm-dd hh:mm:ss 시작)" 한 줄 */
+    char stamp[32];
+    time_t now = time(NULL);
+    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    fprintf(log_file, "(%s %s)\n", stamp, what);
+}
+static void log_close(void) {                   /* 프로그램이 끝날 때 (정상 종료든 오류든) 종료 줄을 쓴다 */
+    if (!log_file) return;
+    fputc('\n', log_file);
+    log_stamp("종료");
+    fclose(log_file);
+    log_file = NULL;
+}
+static bool log_open(void) {
+    if (log_file) return true;
+    if (log_off || !log_path) return false;
+    log_file = fopen(log_path, "a");
+    if (!log_file) {
+        log_off = true;
+        fprintf(stderr, "로그 파일 '%s'을(를) 열 수 없어 기록하지 않습니다: %s\n", log_path, strerror(errno));
+        return false;
+    }
+    fseek(log_file, 0, SEEK_END);
+    if (ftell(log_file) > 0) fputc('\n', log_file); /* 앞선 실행의 기록과 한 줄 띄운다 */
+    fprintf(log_file, "# %s\n\n", log_script);
+    log_stamp("시작");
+    fputc('\n', log_file);
+    atexit(log_close);
+    return true;
+}
+/* 글 한 덩이와 줄바꿈을 로그에 쓴다. tag가 있으면 "[tag] "를 앞에 붙인다 (화면에 없는 줄의 표시).
+ * flush: 바로 파일에 쓴다 (오류, 입력, log(), 에이전트). print는 속도 때문에 모아서 쓴다 */
+static void log_line(const char *tag, const char *text, int len, bool flush) {
+    if (!log_open()) return;
+    if (tag) fprintf(log_file, "[%s] ", tag);
+    if (len > 0) fwrite(text, 1, len, log_file);
+    fputc('\n', log_file);
+    if (flush) fflush(log_file);
 }
 
 static void print_value(Value v) {
@@ -669,6 +800,13 @@ static bool jp_value(JP *j, Value *out, int depth) {
             if (j->p >= j->end || *j->p != '"') { j->err = "객체의 키는 문자열이어야 합니다"; tmp_pop(); return false; }
             Str *k = jp_string(j);
             if (!k) { tmp_pop(); return false; }
+            if (!json_allow_reserved && reserved_key_value(STR_V(k))) {
+                static char msg[96];
+                snprintf(msg, sizeof msg, RESERVED_KEY_MSG, k->chars);
+                j->err = msg;
+                tmp_pop();
+                return false;
+            }
             tmp_push(STR_V(k));
             jp_ws(j);
             if (j->p >= j->end || *j->p != ':') { j->err = "키 뒤에 ':'가 필요합니다"; tmp_pop(); tmp_pop(); return false; }
@@ -816,7 +954,7 @@ static inline bool fast_type_check(int tag, Value v, Value spec) {
     }
 }
 
-/* 유형을 사람이 읽는 글자로: [string], {이름: string, 나이: int?}, "a"|"b" */
+/* 유형을 사람이 읽는 글자로: [string], {이름: string, 나이: int?}, ["a", "b"] */
 static void type_to_str(Buf *b, Value spec) {
     if (spec.t == V_STR) {
         const char *s = spec.as.s->chars;
@@ -824,12 +962,13 @@ static void type_to_str(Buf *b, Value spec) {
         if (!memchr(s, '|', n)) { buf_add(b, s, n); return; }
         for (int i = 0, start = 0; i <= n; i++) {
             if (i < n && s[i] != '|') continue;
-            if (start) buf_add(b, "|", 1);
+            buf_add(b, start ? ", " : "[", start ? 2 : 1);
             buf_add(b, "\"", 1);
             buf_add(b, s + start, i - start);
             buf_add(b, "\"", 1);
             start = i + 1;
         }
+        buf_add(b, "]", 1);
         return;
     }
     if (spec.t == V_LIST) {
@@ -873,7 +1012,7 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
                 int x = start, z = i;
                 while (x < z && s[x] == ' ') x++;
                 while (z > x && s[z - 1] == ' ') z--;
-                if (z == x) return "선택지(\"a\"|\"b\") 중에 빈 항목이 있습니다";
+                if (z == x) return "선택지([\"a\", \"b\"]) 중에 빈 항목이 있습니다";
                 if (!first) buf_add(b, ",", 1);
                 first = false;
                 buf_json_str(b, s + x, z - x);
@@ -982,8 +1121,20 @@ typedef struct {
 static Agent agents[AGENTS_MAX];                /* 0번이 기본 에이전트 */
 static int nagents;
 
-/* agent 호출이 부르는 내장 함수 (아래에서 정의) */
+/* ask 호출이 부르는 내장 함수 (아래에서 정의) */
 static bool n_agent(int argc, Value *a, Value *out);
+static bool n_string(int argc, Value *a, Value *out);
+static bool n_number(int argc, Value *a, Value *out);
+static bool n_int(int argc, Value *a, Value *out);
+static bool n_bool(int argc, Value *a, Value *out);
+static bool n_list(int argc, Value *a, Value *out);
+static bool n_map(int argc, Value *a, Value *out);
+static bool n_shift(int argc, Value *a, Value *out);
+static bool n_pop(int argc, Value *a, Value *out);
+static bool n_push(int argc, Value *a, Value *out);
+static bool n_remove(int argc, Value *a, Value *out);
+static bool n_sort(int argc, Value *a, Value *out);
+static bool n_sort_by_value(int argc, Value *a, Value *out);
 
 /* ============================================================
  * 3. 바이트코드
@@ -996,7 +1147,7 @@ enum { F_NONE, F_U8, F_CONST, F_GLOBAL, F_FWD, F_BACK, F_U8FWD, F_U8BACK, F_COUN
     X(OP_POP, F_NONE) X(OP_POPN, F_U8) X(OP_DUP2, F_NONE)                                 \
     X(OP_GET_LOCAL, F_U8) X(OP_SET_LOCAL, F_U8) X(OP_SET_LOCAL_POP, F_U8)                 \
     X(OP_GET_GLOBAL, F_GLOBAL) X(OP_SET_GLOBAL, F_GLOBAL) X(OP_SET_GLOBAL_POP, F_GLOBAL)  \
-    X(OP_DEF_GLOBAL, F_GLOBAL)                                                            \
+    X(OP_DEF_GLOBAL, F_GLOBAL) X(OP_FREE_GLOBAL, F_GLOBAL)                                                            \
     X(OP_ADD, F_NONE) X(OP_SUB, F_NONE) X(OP_MUL, F_NONE) X(OP_DIV, F_NONE)               \
     X(OP_MOD, F_NONE) X(OP_NEG, F_NONE) X(OP_NOT, F_NONE)                                 \
     X(OP_EQ, F_NONE) X(OP_NE, F_NONE) X(OP_LT, F_NONE) X(OP_LE, F_NONE)                   \
@@ -1010,7 +1161,7 @@ enum { F_NONE, F_U8, F_CONST, F_GLOBAL, F_FWD, F_BACK, F_U8FWD, F_U8BACK, F_COUN
     X(OP_JLT_K, F_KFWD) X(OP_JLE_K, F_KFWD) X(OP_JGT_K, F_KFWD) X(OP_JGE_K, F_KFWD)       \
     X(OP_FOR_PREP, F_U8FWD) X(OP_FOR_STEP, F_U8BACK) X(OP_ITER, F_U8FWD)                  \
     X(OP_LIST, F_COUNT) X(OP_MAP, F_COUNT) X(OP_INDEX_GET, F_NONE) X(OP_INDEX_SET, F_NONE) \
-    X(OP_CALL, F_U8) X(OP_RETURN, F_NONE) X(OP_PRINT, F_U8)                                \
+    X(OP_CALL, F_U8) X(OP_INVOKE, F_U8) X(OP_RETURN, F_NONE) X(OP_PRINT, F_U8)                                \
     X(OP_CHECK, F_CHECK) X(OP_CHECK_LOCAL, F_CHECKL)
 
 #define X(o, f) o,
@@ -1064,10 +1215,12 @@ static int global_slot(const char *s, int len) {
         gnames = xrealloc(gnames, cglobals * sizeof(char *));
         gvals = xrealloc(gvals, cglobals * sizeof(Value));
         gtypes = xrealloc(gtypes, cglobals * sizeof(Value));
+        gfreed = xrealloc(gfreed, cglobals);
     }
     gnames[nglobals] = xstrndup(s, len);
     gvals[nglobals] = UNDEF_V;
     gtypes[nglobals] = UNDEF_V;
+    gfreed[nglobals] = 0;
     return nglobals++;
 }
 
@@ -1081,7 +1234,9 @@ typedef enum {
     T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ,
     T_EQ, T_EQEQ, T_BANGEQ, T_LT, T_LE, T_GT, T_GE,
     T_IDENT, T_STRING, T_NUMBER,
-    T_AGENT, T_AND, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_IF, T_IN, T_LET,
+    T_INTERP,               /* ${  (문자열 밖에서는 쓰지 않는다. 안내 오류용) */
+    T_TYPE,                 /* 유형 이름: int number string bool any list map */
+    T_AGENT, T_AND, T_ASK, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_FREE, T_IF, T_IN, T_LET,
     T_NIL, T_NOT, T_OR, T_PRINT, T_RETURN, T_TRUE, T_WHILE,
     T_ERROR, T_EOF
 } TType;
@@ -1116,14 +1271,45 @@ static void skip_ws(void) {
 
 static TType keyword(const char *s, int n) {
     static const struct { const char *k; TType t; } kw[] = {
-        {"agent", T_AGENT}, {"and", T_AND}, {"break", T_BREAK}, {"continue", T_CONTINUE}, {"else", T_ELSE},
-        {"false", T_FALSE}, {"fn", T_FN}, {"for", T_FOR}, {"if", T_IF}, {"in", T_IN},
+        {"agent", T_AGENT}, {"and", T_AND}, {"ask", T_ASK}, {"break", T_BREAK}, {"continue", T_CONTINUE}, {"else", T_ELSE},
+        {"false", T_FALSE}, {"fn", T_FN}, {"for", T_FOR}, {"free", T_FREE}, {"if", T_IF}, {"in", T_IN},
         {"let", T_LET}, {"nil", T_NIL}, {"not", T_NOT}, {"or", T_OR}, {"print", T_PRINT},
         {"return", T_RETURN}, {"true", T_TRUE}, {"while", T_WHILE},
     };
     for (size_t i = 0; i < sizeof kw / sizeof kw[0]; i++)
         if ((int)strlen(kw[i].k) == n && memcmp(kw[i].k, s, n) == 0) return kw[i].t;
+    /* 유형 이름도 예약어다. 변수나 함수 이름으로 쓸 수 없다 */
+    static const char *const types[] = {"int", "number", "string", "bool", "any", "list", "map"};
+    for (size_t i = 0; i < sizeof types / sizeof types[0]; i++)
+        if ((int)strlen(types[i]) == n && memcmp(types[i], s, n) == 0) return T_TYPE;
     return T_IDENT;
+}
+
+static bool is_reserved_word(const char *s, int n) { return keyword(s, n) != T_IDENT; }
+
+/* 여는 따옴표 다음부터 닫는 따옴표까지 읽는다.
+ * ${식} 안은 코드이므로 그 안의 따옴표는 문자열을 닫지 않는다: "이름: ${m["이름"]}" */
+static bool lex_string_rest(void) {
+    while (peek() != '"') {
+        if (at_end()) return false;
+        if (peek() == '\n') L.line++;
+        if (peek() == '\\' && peek2() != '\0') { adv(); adv(); continue; }
+        if (peek() == '$' && peek2() == '{') {
+            adv(); adv();
+            for (int depth = 1; depth > 0;) {
+                if (at_end()) return false;
+                char c = adv();
+                if (c == '\n') L.line++;
+                else if (c == '{') depth++;
+                else if (c == '}') depth--;
+                else if (c == '"' && !lex_string_rest()) return false;
+            }
+            continue;
+        }
+        adv();
+    }
+    adv();
+    return true;
 }
 
 static Token lex(void) {
@@ -1170,14 +1356,11 @@ static Token lex(void) {
     case '!':
         if (lmatch('=')) return make(T_BANGEQ);
         return err_tok("'!' 대신 'not'을 쓰세요");
+    case '$':
+        if (lmatch('{')) return make(T_INTERP);
+        return err_tok("'$'는 ${식} 형태로만 씁니다");
     case '"':
-        while (peek() != '"' && !at_end()) {
-            if (peek() == '\n') L.line++;
-            if (peek() == '\\' && peek2() != '\0') adv();
-            adv();
-        }
-        if (at_end()) return err_tok("문자열이 닫히지 않았습니다");
-        adv();
+        if (!lex_string_rest()) return err_tok("문자열이 닫히지 않았습니다");
         return make(T_STRING);
     }
     return err_tok("알 수 없는 문자입니다");
@@ -1189,7 +1372,7 @@ static Token lex(void) {
 typedef struct { Token cur, prev; bool had_error, panic; } Parser;
 static Parser P;
 
-typedef struct { Token name; int depth; Value type; } Local;   /* type: 없으면 V_UNDEF */
+typedef struct { Token name; int depth; Value type; bool freed; } Local;   /* type: 없으면 V_UNDEF, freed: free로 해제함 */
 
 /* 반복문 하나의 정보: break/continue 점프를 모았다가 나중에 위치를 채운다 */
 typedef struct Loop {
@@ -1214,10 +1397,14 @@ static Compiler *C;
 static void error_at(Token *t, const char *msg) {
     if (P.panic) return;
     P.panic = P.had_error = true;
-    fprintf(stderr, "[%d번째 줄] 오류", t->line);
-    if (t->type == T_EOF) fprintf(stderr, " (파일 끝)");
-    else if (t->type != T_ERROR) fprintf(stderr, " ('%.*s' 근처)", t->len, t->start);
-    fprintf(stderr, ": %s\n", msg);
+    char where[160] = "";
+    if (t->type == T_EOF) snprintf(where, sizeof where, " (파일 끝)");
+    else if (t->type != T_ERROR) snprintf(where, sizeof where, " ('%.*s' 근처)", t->len > 100 ? 100 : t->len, t->start);
+    char line[1024];
+    int n = snprintf(line, sizeof line, "[%d번째 줄] 오류%s: %s", t->line, where, msg);
+    if (n >= (int)sizeof line) n = (int)sizeof line - 1;
+    fprintf(stderr, "%s\n", line);
+    log_line(NULL, line, n, true);
 }
 static void error(const char *m) { error_at(&P.prev, m); }
 static void error_cur(const char *m) { error_at(&P.cur, m); }
@@ -1233,6 +1420,31 @@ static void advance(void) {
 static bool check(TType t) { return P.cur.type == t; }
 static bool match(TType t) { if (!check(t)) return false; advance(); return true; }
 static void consume(TType t, const char *m) { if (check(t)) advance(); else error_cur(m); }
+/* 유형 표기나 agent 옵션처럼 실행 전에 값이 정해져야 하는 자리의 문자열(P.prev)에는 ${식}을 쓸 수 없다 */
+static void no_interp(void) {
+    for (int i = 1; i + 2 < P.prev.len; i++) {
+        if (P.prev.start[i] == '\\') { i++; continue; }
+        if (P.prev.start[i] == '$' && P.prev.start[i + 1] == '{') {
+            error("이 자리의 문자열에는 ${식}을 쓸 수 없습니다 (글자 그대로 쓰려면 \\$ 로 적으세요)");
+            return;
+        }
+    }
+}
+/* 새 이름을 받는 자리. 유형 이름이 오면 예약어라고 알려 준다 */
+static void consume_name(const char *m) {
+    if (check(T_TYPE)) error_cur("유형 이름(int, number, string, bool, any, list, map)은 예약어라서 이름으로 쓸 수 없습니다");
+    else consume(T_IDENT, m);
+}
+static char *unescape(Token t, int *len);
+/* 맵 유형 표기({이름: 유형})의 키 자리에 예약어가 왔으면 오류를 내고 true */
+static bool bad_key(void) {
+    if (!check(T_IDENT) && !check(T_NUMBER) && !check(T_STRING) && !check(T_INTERP) &&
+        is_reserved_word(P.cur.start, P.cur.len)) {
+        error_cur("예약어는 맵의 키로 쓸 수 없습니다. 다른 이름을 쓰세요");
+        return true;
+    }
+    return false;
+}
 
 static Chunk *chunk(void) { return &C->fn->chunk; }
 static void emit(uint8_t b) { chunk_write(chunk(), b, P.prev.line); }
@@ -1306,7 +1518,7 @@ static void compiler_init(Compiler *c, const char *name, int len) {
     c->loop = NULL;
     c->ret_type = UNDEF_V;
     /* 0번 칸은 호출된 함수 자신이 차지한다 (이름 없음 → 참조 불가) */
-    c->locals[c->nlocals++] = (Local){{T_IDENT, "", 0, 0}, 0, UNDEF_V};
+    c->locals[c->nlocals++] = (Local){{T_IDENT, "", 0, 0}, 0, UNDEF_V, false};
     C = c;
 }
 static void emit_return_check(void);
@@ -1334,35 +1546,66 @@ static void end_scope(void) {
 }
 static void add_local_typed(Token name, Value type) {
     if (C->nlocals == 256) { error("한 함수 안의 지역 변수가 너무 많습니다"); return; }
-    C->locals[C->nlocals++] = (Local){name, C->depth, type};
+    C->locals[C->nlocals++] = (Local){name, C->depth, type, false};
 }
 static void add_local(Token name) { add_local_typed(name, UNDEF_V); }
 static Token synthetic(const char *s) { return (Token){T_IDENT, s, (int)strlen(s), P.prev.line}; }
 static int resolve_local(Token *name) {
     for (int i = C->nlocals - 1; i >= 0; i--) {
         Local *l = &C->locals[i];
-        if (l->name.len == name->len && memcmp(l->name.start, name->start, name->len) == 0) return i;
+        if (l->name.len == name->len && memcmp(l->name.start, name->start, name->len) == 0) {
+            if (l->freed) error_at(name, "free로 해제한 변수입니다. 다시 쓰려면 let으로 새로 선언하세요");
+            return i;
+        }
     }
     return -1;
 }
 
 /* ---------- 유형 표기 ----------
- * int number string bool any list map fn,  [T],  {키: T},  "a"|"b",  T?   */
+ * int number string bool any list map fn,  [T],  {키: T},  ["a", "b"](이 중 하나),  T?   */
 static Value parse_type(void) {
     Value t;
     if (match(T_LBRACKET)) {
-        Value inner = parse_type();
-        consume(T_RBRACKET, "리스트 유형 끝에 ']'가 필요합니다");
-        List *l = list_new();
-        list_push(l, inner);
-        t = LIST_V(l);
+        if (check(T_STRING)) {
+            /* ["a", "b", ...]: 이 문자열들 중 하나 (선택지). 안에서는 "a|b" 한 문자열로 다룬다 */
+            Buf b = {0};
+            int n = 0;
+            do {
+                if (check(T_RBRACKET)) break;
+                consume(T_STRING, "선택지 리스트 안에는 문자열만 적을 수 있습니다");
+                if (P.panic) break;
+                no_interp();
+                if (memchr(P.prev.start + 1, '|', P.prev.len - 2)) error("선택지 문자열에는 '|' 글자를 쓸 수 없습니다");
+                if (n++) buf_add(&b, "|", 1);
+                buf_add(&b, P.prev.start + 1, P.prev.len - 2);
+            } while (match(T_COMMA));
+            consume(T_RBRACKET, "선택지 리스트 끝에 ']'가 필요합니다");
+            if (n < 2 && !P.panic) error("선택지는 [\"a\", \"b\"]처럼 둘 이상 적어야 합니다");
+            t = STR_V(str_new(b.p ? b.p : "", b.len));
+            free(b.p);
+        } else {
+            Value inner = parse_type();
+            consume(T_RBRACKET, "리스트 유형 끝에 ']'가 필요합니다");
+            List *l = list_new();
+            list_push(l, inner);
+            t = LIST_V(l);
+        }
     } else if (match(T_LBRACE)) {
         Map *m = map_new();
         while (!check(T_RBRACE) && !check(T_EOF)) {
             Str *k;
+            if (bad_key()) break;
             if (match(T_IDENT)) k = str_new(P.prev.start, P.prev.len);
-            else if (match(T_STRING)) k = str_new(P.prev.start + 1, P.prev.len - 2);
+            else if (match(T_STRING)) {                      /* "글자": 이름으로 적을 수 없는 키 */
+                no_interp();
+                int kl;
+                char *kb = unescape(P.prev, &kl);
+                k = str_new(kb, kl);
+                free(kb);
+            }
+            else if (check(T_INTERP)) { error_cur("유형 표기의 키에는 ${ }를 쓰지 않습니다. 이름이나 \"글자\"로 적으세요"); break; }
             else { error_cur("맵 유형의 키 이름이 필요합니다"); break; }
+            if (reserved_key_value(STR_V(k))) { error("예약어는 맵의 키로 쓸 수 없습니다"); break; }
             consume(T_COLON, "맵 유형의 키 뒤에 ':'가 필요합니다");
             map_set(m, STR_V(k), parse_type());
             if (!match(T_COMMA)) break;
@@ -1370,24 +1613,16 @@ static Value parse_type(void) {
         consume(T_RBRACE, "맵 유형 끝에 '}'가 필요합니다");
         if (m->live == 0) error("맵 유형에는 키를 하나 이상 적어야 합니다 (아무 맵이나 받으려면 map)");
         t = MAP_V(m);
-    } else if (match(T_STRING)) {
-        Buf b = {0};
-        int n = 1;
-        buf_add(&b, P.prev.start + 1, P.prev.len - 2);
-        while (match(T_PIPE)) {
-            consume(T_STRING, "'|' 뒤에는 선택지 문자열이 필요합니다");
-            buf_add(&b, "|", 1);
-            buf_add(&b, P.prev.start + 1, P.prev.len - 2);
-            n++;
-        }
-        if (n < 2) error("선택지 유형은 \"a\"|\"b\"처럼 둘 이상 적어야 합니다");
-        t = STR_V(str_new(b.p ? b.p : "", b.len));
-        free(b.p);
-    } else if (match(T_IDENT) || match(T_FN)) {
+    } else if (check(T_STRING)) {
+        error_cur("\"a\"|\"b\" 표기는 쓸 수 없습니다. 선택지는 리스트로 적으세요: [\"a\", \"b\"]");
+        advance();
+        while (match(T_PIPE)) { if (check(T_STRING)) advance(); }
+        return STR_V(str_new("any", 3));
+    } else if (match(T_TYPE) || match(T_FN) || match(T_IDENT)) {
         const char *s = P.prev.type == T_FN ? "fn" : P.prev.start;
         int n = P.prev.type == T_FN ? 2 : P.prev.len;
         if (!is_prim_type(s, n))
-            error("알 수 없는 유형입니다 (int, number, string, bool, any, list, map, fn, [T], {키: T}, \"a\"|\"b\", T?)");
+            error("알 수 없는 유형입니다 (int, number, string, bool, any, list, map, fn, [T], {키: T}, [\"a\", \"b\"], T?)");
         t = STR_V(str_new(s, n));
     } else {
         error_cur("유형이 필요합니다");
@@ -1509,12 +1744,52 @@ static char *unescape(Token t, int *len) {
     return buf;
 }
 
+/* 문자열 조각(이스케이프 처리 전)을 상수로 올린다 */
+static void emit_str_piece(const char *p, int n) {
+    int len;
+    char *buf = unescape((Token){T_STRING, p - 1, n + 2, 0}, &len);
+    emit_const(STR_V(str_new(buf, len)));
+    free(buf);
+}
+
+/* 문자열. "합: ${x}"처럼 ${식}이 있으면 그 자리에 식의 값을 넣는다:
+ *   "글1" + (식) + "글2" + ...   로 컴파일한다. 글자 그대로의 ${ 는 \$ 로 적는다. */
 static void string(bool ca) {
     (void)ca;
-    int n;
-    char *buf = unescape(P.prev, &n);
-    emit_const(STR_V(str_new(buf, n)));
-    free(buf);
+    Token t = P.prev;
+    const char *p = t.start + 1, *end = t.start + t.len - 1, *piece = p;
+    bool any = false;
+    for (; p < end; p++) {
+        if (*p == '\\' && p + 1 < end) { p++; continue; }
+        if (*p != '$' || p + 1 >= end || p[1] != '{') continue;
+
+        emit_str_piece(piece, (int)(p - piece));
+        if (any) op(OP_ADD);
+        any = true;
+
+        /* ${ 뒤의 식을 그 자리에서 컴파일한다. 끝나면 렉서와 토큰을 원래대로 돌려놓는다 */
+        Token saved_cur = P.cur;
+        const char *saved_lstart = L.start, *saved_lcur = L.cur;
+        int saved_line = L.line, line = t.line;
+        for (const char *q = p; q < end; q++) if (*q == '\n') line--;   /* t.line은 문자열이 끝난 줄 */
+        L.cur = p + 2;
+        L.line = line;
+        advance();
+        if (check(T_RBRACE)) error_cur("${ } 안에 식이 필요합니다");
+        else expression();
+        bool ok = check(T_RBRACE);
+        if (!ok) error_cur("문자열 안의 ${식}은 '}'로 닫아야 합니다");
+        const char *after = L.cur;              /* 닫는 '}' 바로 뒤 */
+        L.start = saved_lstart; L.cur = saved_lcur; L.line = saved_line;
+        P.cur = saved_cur;
+        P.prev = t;
+        if (!ok) return;
+        op(OP_ADD);
+        p = after - 1;
+        piece = after;
+    }
+    if (!any) { emit_str_piece(piece, (int)(end - piece)); return; }
+    if (end > piece) { emit_str_piece(piece, (int)(end - piece)); op(OP_ADD); }
 }
 
 static void literal(bool ca) {
@@ -1613,17 +1888,83 @@ static void finish_index(bool can_assign) {
     }
 }
 
-static void index_(bool can_assign) {
+/* 키 하나를 읽어 스택에 올리는 코드를 만든다. 맵을 만들 때({키: 값})와 대괄호 안(m[키], xs[0])에서 같이 쓴다.
+ * 키는 일반 식이다: m["이름"], m[변수], xs[i + 1], {"이름": 값}, {변수: 값}.
+ * 따옴표 없는 이름은 변수로 읽는다. 읽지 못했으면 false */
+static bool key_expr(void) {
+    if (check(T_INTERP)) {
+        error_cur("키 자리에는 ${ }를 쓰지 않습니다. 식을 그대로 적으세요: m[변수], xs[i + 1], {변수: 값}");
+        return false;
+    }
     expression();
-    consume(T_RBRACKET, "인덱스 뒤에 ']'가 필요합니다");
+    return !P.panic;
+}
+
+static void index_(bool can_assign) {
+    if (!key_expr()) return;
+    if (!check(T_RBRACKET)) {
+        error_cur("대괄호 안에는 식 하나만 적습니다: m[\"이름\"], xs[i]");
+        return;
+    }
+    advance();
     finish_index(can_assign);
 }
 
 /* m.이름 은 m["이름"] 과 같다 */
+/* m.이름 표기는 없다. 맵의 값은 m["이름"]이나 m[키변수]로만 읽고 쓴다 */
+/* 리스트와 맵의 메서드. 대상.이름(인자) 형태로만 부른다 */
+static const struct { const char *name; NativeFn fn; int min, max; } methods[] = {
+    {"shift", n_shift, 0, 0}, {"pop", n_pop, 0, 0}, {"push", n_push, 1, 1},
+    {"remove", n_remove, 1, 1}, {"sort", n_sort, 0, 0}, {"sort_by_value", n_sort_by_value, 0, 0},
+};
+#define NMETHODS ((int)(sizeof methods / sizeof methods[0]))
+static int find_method(const char *name, int len) {
+    for (int i = 0; i < NMETHODS; i++)
+        if ((int)strlen(methods[i].name) == len && memcmp(methods[i].name, name, len) == 0) return i;
+    return -1;
+}
+
+/* 대상.메서드(인자...). 점 뒤에는 메서드 호출만 올 수 있다 (맵의 값은 m["이름"]으로 읽는다) */
 static void dot(bool can_assign) {
-    consume(T_IDENT, "'.' 뒤에 이름이 필요합니다");
-    emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
-    finish_index(can_assign);
+    (void)can_assign;
+    if (!check(T_IDENT) && !check(T_TYPE)) { error_at(&P.cur, "'.' 뒤에는 메서드 이름이 필요합니다: xs.push(값)"); return; }
+    advance();
+    Token name = P.prev;
+    int mi = name.type == T_IDENT ? find_method(name.start, name.len) : -1;
+    if (!check(T_LPAREN)) {
+        if (mi >= 0) error("메서드는 괄호를 붙여 부릅니다: xs.push(값)");
+        else error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[\"이름\"] 형태로 적으세요");
+        return;
+    }
+    if (mi < 0) {
+        if (name.len == 3 && memcmp(name.start, "set", 3) == 0)
+            error("set 메서드는 없습니다. 맵에 값을 넣으려면 m[키] = 값으로 적으세요");
+        else if (name.len == 3 && memcmp(name.start, "add", 3) == 0)
+            error("add 메서드는 없습니다. 맵을 합치려면 m.push(맵)으로 적으세요");
+        else
+            error("모르는 메서드입니다. 쓸 수 있는 메서드: shift pop push remove sort sort_by_value");
+    }
+    advance();
+    int argc = 0;
+    if (!check(T_RPAREN)) {
+        do {
+            expression();
+            if (++argc > 250) error("인자가 너무 많습니다");
+        } while (match(T_COMMA));
+    }
+    consume(T_RPAREN, "인자 목록 뒤에 ')'가 필요합니다");
+    if (mi < 0) return;
+    if (argc < methods[mi].min || argc > methods[mi].max) {
+        char msg[160];
+        if (methods[mi].min == methods[mi].max)
+            snprintf(msg, sizeof msg, "%s(): 인자 %d개가 필요한데 %d개를 받았습니다", methods[mi].name, methods[mi].min, argc);
+        else
+            snprintf(msg, sizeof msg, "%s(): 인자는 %d~%d개여야 하는데 %d개를 받았습니다", methods[mi].name, methods[mi].min, methods[mi].max, argc);
+        error(msg);
+        return;
+    }
+    emit_const(NATIVE_V(methods[mi].fn));
+    op8(OP_INVOKE, argc);
 }
 
 static void list_lit(bool ca) {
@@ -1639,17 +1980,12 @@ static void list_lit(bool ca) {
     op16(OP_LIST, n);
 }
 
-/* {이름: 값, "문자열": 값, (식): 값} — 맨 이름은 문자열 키가 된다 */
+/* {"이름": 값, 변수: 값} — 키는 일반 식이다. 따옴표 없는 이름은 변수로 읽는다 */
 static void map_lit(bool ca) {
     (void)ca;
     int n = 0;
     while (!check(T_RBRACE) && !check(T_EOF)) {
-        if (check(T_IDENT)) {
-            advance();
-            emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
-        } else {
-            expression();
-        }
+        if (!key_expr()) break;
         consume(T_COLON, "맵의 키 뒤에 ':'가 필요합니다");
         expression();
         n++;
@@ -1660,10 +1996,10 @@ static void map_lit(bool ca) {
     op16(OP_MAP, n);
 }
 
-// ---------- agent 호출 ----------
-//   agent(이름) -> 유형 /* 프롬프트 */
-//   agent() -> 유형 /* ... */   agent -> 유형 /* ... */     기본(처음 선언한) 에이전트
-//   agent(이름) /* ... */                                   유형을 생략하면 string
+// ---------- ask: 에이전트 호출 ----------
+//   ask(이름) -> 유형 /* 프롬프트 */
+//   ask() -> 유형 /* ... */                                기본(처음 선언한) 에이전트. 괄호는 생략할 수 없다
+//   ask(이름) /* ... */                                   유형을 생략하면 string
 // 프롬프트는 주석 모양의 블록에 적는다. 코드가 아니라 글이며, 여러 줄을 쓸 수 있고
 // 공통 들여쓰기는 걷어낸다. ${식}은 그 자리에 식의 값을 넣는다 (리스트와 맵은 JSON으로).
 // 글자 그대로의 ${ 는 \$ 로, 블록을 닫지 않는 */ 는 \*/ 로 적는다.
@@ -1762,18 +2098,21 @@ static int prompt_body(void) {
 static void agent_call(bool ca) {
     (void)ca;
     int idx = 0;
-    if (match(T_LPAREN)) {
-        if (match(T_IDENT)) {
-            idx = -1;
-            for (int i = 0; i < nagents; i++)
-                if ((int)strlen(agents[i].name) == P.prev.len && memcmp(agents[i].name, P.prev.start, P.prev.len) == 0) idx = i;
-            if (idx < 0) {
-                error("선언하지 않은 에이전트입니다. 파일 맨 위에 'agent 이름 = 종류'로 선언하세요");
-                idx = 0;
-            }
-        }
-        consume(T_RPAREN, "agent( 뒤에는 에이전트 이름과 ')'가 와야 합니다 (비워 두면 기본 에이전트)");
+    if (!check(T_LPAREN)) {
+        error("ask는 반드시 괄호를 붙여 씁니다:  ask() 또는 ask(이름)");
+        return;
     }
+    advance();
+    if (match(T_IDENT)) {
+        idx = -1;
+        for (int i = 0; i < nagents; i++)
+            if ((int)strlen(agents[i].name) == P.prev.len && memcmp(agents[i].name, P.prev.start, P.prev.len) == 0) idx = i;
+        if (idx < 0) {
+            error("선언하지 않은 에이전트입니다. 파일 맨 위에 'agent 이름 = 종류'로 선언하세요");
+            idx = 0;
+        }
+    }
+    consume(T_RPAREN, "ask( 뒤에는 에이전트 이름과 ')'가 와야 합니다 (비워 두면 기본 에이전트)");
     if (nagents == 0) error("선언한 에이전트가 없습니다. 파일 맨 위에 'agent claude'처럼 선언하세요");
 
     Value ty = NIL_V;
@@ -1785,7 +2124,7 @@ static void agent_call(bool ca) {
         if (e) error(e);
     }
     if (!check(T_SLASH) || *L.cur != '*' || L.cur != P.cur.start + 1) {
-        error_cur("프롬프트 블록이 필요합니다:  agent(이름) -> 유형 /* 프롬프트 */");
+        error_cur("프롬프트 블록이 필요합니다:  ask(이름) -> 유형 /* 프롬프트 */");
         return;
     }
     emit_const(NATIVE_V(n_agent));
@@ -1793,6 +2132,52 @@ static void agent_call(bool ca) {
     if (ty.t == V_NIL) op(OP_NIL); else emit_const(ty);
     int nparts = prompt_body();
     op8(OP_CALL, 2 + nparts);
+}
+
+/* print(값, ...): 값들을 빈칸으로 띄워 한 줄에 출력한다. 결과 값은 nil.
+ * 다른 함수 호출과 같이 반드시 괄호를 붙여야 한다 */
+static void print_call(bool ca) {
+    (void)ca;
+    if (!check(T_LPAREN)) {
+        error("print는 함수입니다. print(값, ...) 형태로 괄호를 붙여 쓰세요");
+        return;
+    }
+    advance();
+    int n = 0;
+    if (!check(T_RPAREN)) {
+        do { expression(); n++; } while (match(T_COMMA));
+    }
+    consume(T_RPAREN, "print( 뒤에 ')'가 필요합니다");
+    if (n > 255) error("print 인자가 너무 많습니다");
+    op8(OP_PRINT, n);
+}
+
+/* 유형 이름이 식 자리에 나온 경우 */
+/* 유형 이름이 식 자리에 나온 경우: 바로 뒤에 '('가 오면 변환 함수 호출이다. string(x), int(x), ...
+ * 여기서는 함수 값만 올리고, 인자와 호출은 뒤따르는 '(' 처리(call)가 맡는다 */
+static void type_call(bool ca) {
+    (void)ca;
+    static const struct { const char *name; NativeFn fn; } conv[] = {
+        {"string", n_string}, {"number", n_number}, {"int", n_int},
+        {"bool", n_bool}, {"list", n_list}, {"map", n_map},
+    };
+    Token t = P.prev;
+    if (!check(T_LPAREN) || P.cur.line != t.line) {
+        error("유형 이름은 예약어라서 변수나 값으로 쓸 수 없습니다. 값을 바꾸려면 string(값)처럼 괄호를 붙여 부르세요");
+        return;
+    }
+    for (size_t i = 0; i < sizeof conv / sizeof conv[0]; i++)
+        if ((int)strlen(conv[i].name) == t.len && memcmp(conv[i].name, t.start, t.len) == 0) {
+            emit_const(NATIVE_V(conv[i].fn));
+            return;
+        }
+    error("any는 변환 함수가 없습니다 (string, number, int, bool, list, map만 됩니다)");
+}
+
+/* agent는 선언에만 쓴다. 식 자리에 나오면 ask로 쓰라고 알려 준다 */
+static void agent_misuse(bool ca) {
+    (void)ca;
+    error("agent는 에이전트를 선언할 때만 씁니다. 호출은 ask로 적으세요:  ask(이름) -> 유형 /* 프롬프트 */");
 }
 
 static Rule rules[] = {
@@ -1816,7 +2201,10 @@ static Rule rules[] = {
     [T_OR]       = {NULL,     or_,    PR_OR},
     [T_NOT]      = {unary,    NULL,   PR_NONE},
     [T_IDENT]    = {variable, NULL,   PR_NONE},
-    [T_AGENT]    = {agent_call, NULL, PR_NONE},
+    [T_ASK]      = {agent_call, NULL, PR_NONE},
+    [T_PRINT]    = {print_call, NULL, PR_NONE},
+    [T_TYPE]     = {type_call, NULL, PR_NONE},
+    [T_AGENT]    = {agent_misuse, NULL, PR_NONE},
     [T_STRING]   = {string,   NULL,   PR_NONE},
     [T_NUMBER]   = {number,   NULL,   PR_NONE},
     [T_TRUE]     = {literal,  NULL,   PR_NONE},
@@ -1912,7 +2300,7 @@ static void while_stmt(void) {
  * for x in 리스트/맵/문자열 { }   (맵은 키, 문자열은 글자 하나씩) */
 static void for_stmt(void) {
     begin_scope();
-    consume(T_IDENT, "반복 변수 이름이 필요합니다");
+    consume_name("반복 변수 이름이 필요합니다");
     Token var = P.prev;
     consume(T_IN, "'in'이 필요합니다");
     expression();
@@ -1962,12 +2350,6 @@ static void return_stmt(void) {
     op(OP_RETURN);
 }
 
-static void print_stmt(void) {
-    int n = 0;
-    do { expression(); n++; } while (match(T_COMMA));
-    if (n > 255) error("print 인자가 너무 많습니다");
-    op8(OP_PRINT, n);
-}
 
 static void expr_stmt(void) {
     expression();
@@ -1986,11 +2368,37 @@ static void expr_stmt(void) {
     }
 }
 
+/* free 이름[, 이름...]
+ * 변수와 값의 연결을 끊는다. 그 값을 가리키는 곳이 더 없으면 다음 GC 때 메모리가 회수된다.
+ *   지역 변수: 선언한 블록 안에서만 해제할 수 있고, 그 뒤에 쓰면 컴파일 오류
+ *   전역 변수: 어디서든 해제할 수 있고, 그 뒤에 쓰면 실행 오류 */
+static void free_stmt(void) {
+    do {
+        consume(T_IDENT, "free 뒤에는 변수 이름이 와야 합니다");
+        if (P.panic) return;
+        Token name = P.prev;
+        int slot = resolve_local(&name);
+        if (P.panic) return;
+        if (slot >= 0) {
+            Local *l = &C->locals[slot];
+            if (l->depth != C->depth) {
+                error_at(&name, "지역 변수는 선언한 블록 안에서만 해제할 수 있습니다 (안쪽 블록에서는 해제할 수 없습니다)");
+                return;
+            }
+            op(OP_NIL);
+            op8(OP_SET_LOCAL_POP, slot);
+            l->freed = true;
+        } else {
+            op16(OP_FREE_GLOBAL, global_slot(name.start, name.len));
+        }
+    } while (match(T_COMMA));
+}
+
 static void statement(void) {
-    if (match(T_PRINT))         print_stmt();
-    else if (match(T_IF))       if_stmt();
+    if (match(T_IF))            if_stmt();
     else if (match(T_WHILE))    while_stmt();
     else if (match(T_FOR))      for_stmt();
+    else if (match(T_FREE))     free_stmt();
     else if (match(T_RETURN))   return_stmt();
     else if (match(T_BREAK))    break_stmt(true);
     else if (match(T_CONTINUE)) break_stmt(false);
@@ -1999,7 +2407,7 @@ static void statement(void) {
 }
 
 static void let_decl(void) {
-    consume(T_IDENT, "변수 이름이 필요합니다");
+    consume_name("변수 이름이 필요합니다");
     Token name = P.prev;
     Value ty = UNDEF_V;
     if (match(T_COLON)) ty = parse_type();
@@ -2027,7 +2435,8 @@ static void let_decl(void) {
  *   공통: cmd, args, model, system, dir      claude 전용: tools, permission, bare */
 static bool agents_open;            /* 아직 agent 선언을 받을 수 있는지 */
 
-/* 'agent' 뒤에 이름이 오면 선언, '(' '->' '/' 가 오면 호출이다 (P.cur가 agent일 때 그 뒤를 엿본다) */
+/* 'agent' 뒤에 이름이 오면 선언이다 (P.cur가 agent일 때 그 뒤를 엿본다).
+ * 아니면 식으로 넘겨서, 호출은 ask로 쓰라는 오류가 나게 한다 */
 static bool agent_is_decl(void) {
     const char *p = L.cur;
     while (*p == ' ' || *p == '\t') p++;
@@ -2053,6 +2462,7 @@ static void agent_option(Agent *a) {
         consume(T_LBRACKET, "이 옵션의 값은 [\"a\", \"b\"] 같은 문자열 리스트여야 합니다");
         while (!check(T_RBRACKET) && !check(T_EOF)) {
             consume(T_STRING, "리스트 안에는 문자열만 넣을 수 있습니다");
+            no_interp();
             if (P.panic) break;
             char *t = unescape(P.prev, NULL);
             if (tools) {
@@ -2078,13 +2488,14 @@ static void agent_option(Agent *a) {
     }
     consume(T_STRING, "이 옵션의 값은 문자열로 적어야 합니다");
     if (P.panic) return;
+    no_interp();
     free(*slot);
     *slot = unescape(P.prev, NULL);
 }
 
 static void agent_decl(void) {
     if (!agents_open) error("agent 선언은 파일 맨 위에, 다른 문장보다 앞에 있어야 합니다");
-    consume(T_IDENT, "에이전트 이름이 필요합니다");
+    consume_name("에이전트 이름이 필요합니다");
     Token name = P.prev, kind = P.prev;
     if (match(T_EQ)) {
         consume(T_IDENT, "'=' 뒤에 에이전트 종류가 필요합니다 (" AGENT_KIND_NAMES ")");
@@ -2105,7 +2516,8 @@ static void agent_decl(void) {
     if (check(T_LBRACE) && P.cur.line == P.prev.line) {      /* 옵션 */
         advance();
         while (!check(T_RBRACE) && !check(T_EOF)) {
-            if (!match(T_IDENT) && !match(T_STRING)) { error_cur("옵션 이름이 필요합니다"); break; }
+            if (check(T_STRING)) { error_cur("옵션 이름에는 따옴표를 쓰지 않습니다 (예: {model: \"...\"})"); break; }
+            if (!match(T_IDENT)) { error_cur("옵션 이름이 필요합니다"); break; }
             agent_option(&a);
             if (P.panic || !match(T_COMMA)) break;
         }
@@ -2125,7 +2537,7 @@ static void agent_decl(void) {
 
 static void fn_decl(void) {
     if (C->enclosing || C->depth > 0) error("함수는 파일의 최상위에서만 선언할 수 있습니다");
-    consume(T_IDENT, "함수 이름이 필요합니다");
+    consume_name("함수 이름이 필요합니다");
     Token name = P.prev;
     int g = global_slot(name.start, name.len);
 
@@ -2136,7 +2548,7 @@ static void fn_decl(void) {
     if (!check(T_RPAREN)) {
         do {
             if (++C->fn->arity > 255) error_cur("매개변수가 너무 많습니다");
-            consume(T_IDENT, "매개변수 이름이 필요합니다");
+            consume_name("매개변수 이름이 필요합니다");
             Token pn = P.prev;
             Value pt = UNDEF_V;
             if (match(T_COLON)) pt = parse_type();
@@ -2167,7 +2579,7 @@ static void synchronize(void) {
     P.panic = false;
     while (!check(T_EOF)) {
         switch (P.cur.type) {
-        case T_FN: case T_LET: case T_IF: case T_WHILE: case T_FOR: case T_AGENT:
+        case T_FN: case T_LET: case T_IF: case T_WHILE: case T_FOR: case T_AGENT: case T_ASK: case T_FREE:
         case T_RETURN: case T_PRINT: case T_BREAK: case T_CONTINUE:
             return;
         default:
@@ -2254,31 +2666,44 @@ static int nframes;
 static char nerr_msg[1024];      /* 내장 함수가 남긴 오류 메시지 */
 
 static void runtime_error(const char *fmt, ...) {
+    Buf b = {0};
+    char msg[2048];
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "실행 오류: ");
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
+    vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
+    buf_str(&b, "실행 오류: ");
+    buf_str(&b, msg);
+    buf_str(&b, "\n");
     /* 호출 경로가 길면 안쪽 10개와 바깥쪽 3개만 보여준다 */
     for (int i = nframes - 1, k = 0; i >= 0; i--, k++) {
-        if (nframes > 13 && k == 10) fprintf(stderr, "  ... (호출 %d개 생략)\n", nframes - 13);
+        char line[256];
+        if (nframes > 13 && k == 10) {
+            snprintf(line, sizeof line, "  ... (호출 %d개 생략)\n", nframes - 13);
+            buf_str(&b, line);
+        }
         if (nframes > 13 && k >= 10 && i >= 3) continue;
         Frame *f = &frames[i];
         int off = (int)(f->ip - f->fn->chunk.code) - 1;
         if (off < 0) off = 0;
-        fprintf(stderr, "  [%d번째 줄] %s\n", f->fn->chunk.lines[off], f->fn->name);
+        snprintf(line, sizeof line, "  [%d번째 줄] %s\n", f->fn->chunk.lines[off], f->fn->name);
+        buf_str(&b, line);
     }
+    fflush(stdout);                                 /* 오류보다 먼저 나온 출력이 앞에 보이게 */
+    fwrite(b.p, 1, b.len, stderr);
+    log_line(NULL, b.p, b.len - 1, true);       /* 끝의 줄바꿈은 log_line이 붙인다 */
+    free(b.p);
 }
 
 /* 리스트 인덱스 확인. 문제가 있으면 오류 메시지, 없으면 NULL. 음수는 뒤에서부터 센다. */
 static const char *list_index(List *l, Value k, int *out) {
-    static char msg[96];
+    static char msg[200];
+    if (k.t == V_STR) return "리스트 인덱스는 정수여야 합니다";
     if (k.t != V_NUM || k.as.n != floor(k.as.n)) return "리스트 인덱스는 정수여야 합니다";
     double d = k.as.n;
     if (d < 0) d += l->count;
     if (d < 0 || d >= l->count) {
-        snprintf(msg, sizeof msg, "리스트 범위를 벗어난 인덱스입니다: %.0f (길이 %d)", k.as.n, l->count);
+        snprintf(msg, sizeof msg, "리스트 범위를 벗어난 자리에는 값을 넣을 수 없습니다: %.0f (길이 %d). 뒤에 더하려면 xs.push(값)을 쓰세요", k.as.n, l->count);
         return msg;
     }
     *out = (int)d;
@@ -2373,23 +2798,37 @@ static bool run(Fn *script) {
 
     CASE(OP_GET_GLOBAL) {
         uint16_t g = READ16();
-        if (G[g].t == V_UNDEF) ERR("정의되지 않은 변수 '%s'", gnames[g]);
+        if (G[g].t == V_UNDEF) {
+            if (!gfreed[g] && find_method(gnames[g], (int)strlen(gnames[g])) >= 0)
+                ERR("'%s'는 메서드입니다. 대상.%s(...) 형태로 부르세요", gnames[g], gnames[g]);
+            ERR(gfreed[g] ? "free로 해제한 변수 '%s'" : "정의되지 않은 변수 '%s'", gnames[g]);
+        }
         PUSH(G[g]);
         NEXT();
     }
     CASE(OP_SET_GLOBAL) {
         uint16_t g = READ16();
-        if (G[g].t == V_UNDEF) ERR("정의되지 않은 변수 '%s' (먼저 let으로 선언하세요)", gnames[g]);
+        if (G[g].t == V_UNDEF) ERR(gfreed[g] ? "free로 해제한 변수 '%s' (다시 쓰려면 let으로 새로 선언하세요)"
+                                             : "정의되지 않은 변수 '%s' (먼저 let으로 선언하세요)", gnames[g]);
         G[g] = TOP(0);
         NEXT();
     }
     CASE(OP_SET_GLOBAL_POP) {
         uint16_t g = READ16();
-        if (G[g].t == V_UNDEF) ERR("정의되지 않은 변수 '%s' (먼저 let으로 선언하세요)", gnames[g]);
+        if (G[g].t == V_UNDEF) ERR(gfreed[g] ? "free로 해제한 변수 '%s' (다시 쓰려면 let으로 새로 선언하세요)"
+                                             : "정의되지 않은 변수 '%s' (먼저 let으로 선언하세요)", gnames[g]);
         G[g] = POP();
         NEXT();
     }
-    CASE(OP_DEF_GLOBAL) { uint16_t g = READ16(); G[g] = POP(); NEXT(); }
+    CASE(OP_DEF_GLOBAL) { uint16_t g = READ16(); G[g] = POP(); gfreed[g] = 0; NEXT(); }
+    CASE(OP_FREE_GLOBAL) {
+        uint16_t g = READ16();
+        if (G[g].t == V_UNDEF) ERR(gfreed[g] ? "이미 free로 해제한 변수 '%s'" : "정의되지 않은 변수 '%s'", gnames[g]);
+        if (G[g].t == V_FN || G[g].t == V_NATIVE) ERR("함수 '%s'는 해제할 수 없습니다", gnames[g]);
+        G[g] = UNDEF_V;
+        gfreed[g] = 1;
+        NEXT();
+    }
 
     CASE(OP_ADD) {
         Value a = TOP(1), b = TOP(0);
@@ -2400,6 +2839,8 @@ static bool run(Fn *script) {
             sp--;
             sp[-1] = STR_V(r);
         }
+        else if (a.t == V_LIST || b.t == V_LIST) ERR("리스트에는 '+'를 쓸 수 없습니다. 뒤에 더하려면 xs.push(값)이나 xs.push(리스트)를 쓰세요");
+        else if (a.t == V_MAP || b.t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 값을 넣으려면 m[키] = 값, 맵을 합치려면 m.push(맵)을 쓰세요");
         else ERR("'+'는 숫자끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
@@ -2447,6 +2888,8 @@ static bool run(Fn *script) {
         Value k = K[READ16()];
         if (TOP(0).t == V_NUM) sp[-1].as.n += k.as.n;
         else if (TOP(0).t == V_STR) { SYNC(); Str *r = concat(TOP(0), k); sp[-1] = STR_V(r); }
+        else if (TOP(0).t == V_LIST) ERR("리스트에는 '+'를 쓸 수 없습니다. 뒤에 더하려면 xs.push(값)이나 xs.push(리스트)를 쓰세요");
+        else if (TOP(0).t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 값을 넣으려면 m[키] = 값, 맵을 합치려면 m.push(맵)을 쓰세요");
         else ERR("'+'는 숫자끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
@@ -2566,6 +3009,7 @@ static bool run(Fn *script) {
         Value *base = sp - 2 * n;
         for (int i = 0; i < n; i++) {
             if (!valid_key(base[2 * i])) ERR("맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
+            if (reserved_key_value(base[2 * i])) ERR(RESERVED_KEY_MSG, base[2 * i].as.s->chars);
             map_set(m, base[2 * i], base[2 * i + 1]);
         }
         sp = base;
@@ -2576,9 +3020,14 @@ static bool run(Fn *script) {
         Value o = TOP(1), k = TOP(0), r = NIL_V;
         if (o.t == V_LIST) {
             int i;
-            const char *e = list_index(o.as.l, k, &i);
-            if (e) ERR("%s", e);
-            r = o.as.l->items[i];
+            if (k.t == V_NUM && k.as.n == floor(k.as.n) &&
+                (k.as.n >= o.as.l->count || k.as.n < -(double)o.as.l->count)) {
+                /* 없는 자리는 nil (맵의 없는 키와 같다). 쓰기는 여전히 오류 */
+            } else {
+                const char *e = list_index(o.as.l, k, &i);
+                if (e) ERR("%s", e);
+                r = o.as.l->items[i];
+            }
         } else if (o.t == V_MAP) {
             if (!valid_key(k)) ERR("맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
             map_get(o.as.m, k, &r);                 /* 없는 키는 nil */
@@ -2600,6 +3049,7 @@ static bool run(Fn *script) {
             o.as.l->items[i] = v;
         } else if (o.t == V_MAP) {
             if (!valid_key(k)) ERR("맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
+            if (reserved_key_value(k)) ERR(RESERVED_KEY_MSG, k.as.s->chars);
             map_set(o.as.m, k, v);
         } else {
             ERR("이 값에는 인덱스로 넣을 수 없습니다");
@@ -2635,6 +3085,17 @@ static bool run(Fn *script) {
         }
         NEXT();
     }
+    /* 메서드 호출 xs.push(v): 스택에는 [대상] [인자...] [내장 함수]가 있다 */
+    CASE(OP_INVOKE) {
+        int argc = READ8();
+        Value callee = POP();
+        Value r = NIL_V;
+        SYNC();
+        if (!callee.as.nat(argc + 1, sp - argc - 1, &r)) ERR("%s", nerr_msg);
+        sp -= argc + 1;
+        PUSH(r);
+        NEXT();
+    }
     CASE(OP_RETURN) {
         Value r = POP();
         if (--nframes == 0) return true;
@@ -2659,12 +3120,17 @@ static bool run(Fn *script) {
     }
     CASE(OP_PRINT) {
         int n = READ8();
+        Buf line = {0};
         for (int i = n; i > 0; i--) {
-            print_value(sp[-i]);
-            if (i > 1) putchar(' ');
+            buf_value(&line, sp[-i], false, 0);
+            if (i > 1) buf_add(&line, " ", 1);
         }
+        if (line.len) fwrite(line.p, 1, line.len, stdout);
         putchar('\n');
+        log_line(NULL, line.p, line.len, false);
+        free(line.p);
         sp -= n;
+        PUSH(NIL_V);                            /* print(...)는 식이므로 결과 값 nil을 남긴다 */
         NEXT();
     }
 
@@ -2721,95 +3187,282 @@ static bool n_len(int argc, Value *a, Value *out) {
     default:     return nerr("len(): 문자열, 리스트, 맵만 받을 수 있습니다");
     }
 }
+/* ---------- 리스트와 맵의 메서드 ----------
+ * 리스트와 맵은 연산자(+, -)가 아니라 메서드로만 바꾼다. 대상.이름(인자) 형태로만 부른다.
+ * 같은 이름은 리스트와 맵에서 같은 일을 한다.
+ *   xs.push(값)         뒤에 더하기. 값이 리스트면 그 원소들을 뒤에 잇는다
+ *                       (리스트 자체를 원소 하나로 넣으려면 한 번 더 감싼다: xs.push([[1, 2]]))
+ *   m.push(맵)          맵을 합친다 (같은 키는 뒤 맵의 값). 키:값 하나는 m[키] = 값으로 넣는다
+ *   xs.remove(값)       그 값과 같은 원소를 모두 뺀다.  xs.remove([값, ...])는 여러 값을 뺀다
+ *   m.remove(키)        키로 키:값 삭제.  m.remove([키, ...])는 여러 개 삭제
+ *                       없는 값/키, 키가 될 수 없는 값(nil 등)은 그냥 넘어간다
+ *   xs.sort()           값으로 정렬.  m.sort()는 키로 정렬
+ *   m.sort_by_value()   값으로 정렬 (리스트에서는 sort()와 같다)
+ *   xs.shift()          앞에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil). 리스트만
+ *   xs.pop()            뒤에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil). 리스트만
+ * shift, pop을 뺀 나머지는 바꾼 리스트/맵을 돌려주므로 이어 쓸 수 있다: m.push({"a": 1}).remove("b")
+ * 인자 개수는 컴파일할 때 검사한다. a[0]이 점 앞의 대상이다 */
 static bool n_push(int argc, Value *a, Value *out) {
-    NEED_ARGS("push", 2);
-    if (a[0].t != V_LIST) return nerr("push(): 첫 인자는 리스트여야 합니다");
-    list_push(a[0].as.l, a[1]);
-    *out = NIL_V;
+    (void)argc;
+    if (a[0].t == V_MAP) {                          /* 맵.push(맵): 맵을 합친다. 같은 키는 뒤 맵의 값 */
+        if (a[1].t != V_MAP) return nerr("push(): 맵에는 맵만 더할 수 있습니다. 키와 값 하나는 m[키] = 값으로 넣으세요");
+        Map *dst = a[0].as.m, *src = a[1].as.m;
+        if (dst != src)
+            for (int i = 0; i < src->count; i++)
+                if (src->entries[i].key.t != V_UNDEF) map_set(dst, src->entries[i].key, src->entries[i].val);
+        *out = a[0];
+        return true;
+    }
+    if (a[0].t != V_LIST) return nerr("push(): 리스트나 맵에만 쓸 수 있습니다");
+    List *dst = a[0].as.l;
+    if (a[1].t == V_LIST) {                         /* 리스트를 주면 그 원소들을 뒤에 잇는다 */
+        List *src = a[1].as.l;
+        int n = src->count;                         /* xs.push(xs)여도 끝나도록 개수를 먼저 잡는다 */
+        list_reserve(dst, dst->count + n);
+        for (int i = 0; i < n; i++) list_push(dst, src->items[i]);
+    } else {
+        list_push(dst, a[1]);
+    }
+    *out = a[0];
     return true;
 }
 static bool n_pop(int argc, Value *a, Value *out) {
-    NEED_ARGS("pop", 1);
-    if (a[0].t != V_LIST) return nerr("pop(): 리스트가 필요합니다");
-    if (a[0].as.l->count == 0) return nerr("pop(): 빈 리스트입니다");
+    (void)argc;
+    if (a[0].t != V_LIST) return nerr("pop(): 리스트에만 쓸 수 있습니다");
+    if (a[0].as.l->count == 0) { *out = NIL_V; return true; }   /* 빈 리스트면 nil */
     *out = a[0].as.l->items[--a[0].as.l->count];
     return true;
 }
-/* remove(리스트, 인덱스) → 꺼낸 값,  remove(맵, 키) → 지웠으면 true */
+static bool n_shift(int argc, Value *a, Value *out) {
+    (void)argc;
+    if (a[0].t != V_LIST) return nerr("shift(): 리스트에만 쓸 수 있습니다");
+    List *l = a[0].as.l;
+    if (l->count == 0) { *out = NIL_V; return true; }           /* 빈 리스트면 nil */
+    *out = l->items[0];
+    memmove(&l->items[0], &l->items[1], sizeof(Value) * (l->count - 1));
+    l->count--;
+    return true;
+}
 static bool n_remove(int argc, Value *a, Value *out) {
-    NEED_ARGS("remove", 2);
-    if (a[0].t == V_LIST) {
+    (void)argc;
+    if (a[0].t == V_LIST) {                         /* 리스트: 그 값과 같은 원소를 모두 뺀다 */
         List *l = a[0].as.l;
-        int i;
-        const char *e = list_index(l, a[1], &i);
-        if (e) return nerr("remove(): %s", e);
-        *out = l->items[i];
-        memmove(&l->items[i], &l->items[i + 1], sizeof(Value) * (l->count - i - 1));
-        l->count--;
+        int j = 0;
+        if (a[1].t == V_LIST && a[1].as.l == l) { l->count = 0; *out = a[0]; return true; }
+        for (int i = 0; i < l->count; i++) {
+            bool hit = false;
+            if (a[1].t == V_LIST) {                 /* 리스트를 주면 그 안의 값들을 모두 뺀다 */
+                List *vs = a[1].as.l;
+                for (int k = 0; k < vs->count && !hit; k++) hit = values_equal(l->items[i], vs->items[k]);
+            } else {
+                hit = values_equal(l->items[i], a[1]);
+            }
+            if (!hit) l->items[j++] = l->items[i];
+        }
+        l->count = j;
+        *out = a[0];
         return true;
     }
-    if (a[0].t == V_MAP) {
-        *out = BOOL_V(valid_key(a[1]) && map_remove(a[0].as.m, a[1]));
-        return true;
+    if (a[0].t != V_MAP) return nerr("remove(): 리스트나 맵에만 쓸 수 있습니다");
+    if (a[1].t == V_LIST) {
+        List *ks = a[1].as.l;
+        for (int i = 0; i < ks->count; i++)             /* 키가 될 수 없는 값은 없는 키처럼 그냥 넘어간다 */
+            if (valid_key(ks->items[i])) map_remove(a[0].as.m, ks->items[i]);
+    } else if (valid_key(a[1])) {                       /* nil처럼 키가 될 수 없는 값도 그냥 넘어간다 */
+        map_remove(a[0].as.m, a[1]);
     }
-    return nerr("remove(): 리스트나 맵이 필요합니다");
-}
-static bool map_list(int argc, Value *a, Value *out, bool want_keys) {
-    NEED_ARGS(want_keys ? "keys" : "values", 1);
-    if (a[0].t != V_MAP) return nerr("%s(): 맵이 필요합니다", want_keys ? "keys" : "values");
-    List *l = list_new();              /* a[0]은 스택에 있으므로 GC로부터 안전 */
-    Map *m = a[0].as.m;
-    list_reserve(l, m->live);
-    for (int i = 0; i < m->count; i++)
-        if (m->entries[i].key.t != V_UNDEF) list_push(l, want_keys ? m->entries[i].key : m->entries[i].val);
-    *out = LIST_V(l);
+    *out = a[0];
     return true;
 }
-static bool n_keys(int argc, Value *a, Value *out) { return map_list(argc, a, out, true); }
-static bool n_values(int argc, Value *a, Value *out) { return map_list(argc, a, out, false); }
 
-static bool n_str(int argc, Value *a, Value *out) {
-    NEED_ARGS("str", 1);
-    if (a[0].t == V_STR) { *out = a[0]; return true; }
-    Buf b = {0};
-    buf_value(&b, a[0], false, 0);
-    *out = STR_V(str_new(b.p ? b.p : "", b.len));
-    free(b.p);
+/* 정렬 순서: 불리언(false, true) < 숫자(작은 것부터) < 문자열(글자 순) < 그 밖의 값.
+ * 그 밖의 값(nil, 리스트, 맵, 함수)은 맨 뒤에 원래 순서대로 모인다 */
+static int sort_rank(Value v) { return v.t == V_BOOL ? 0 : v.t == V_NUM ? 1 : v.t == V_STR ? 2 : 3; }
+static int sort_cmp(Value x, Value y) {
+    int rx = sort_rank(x), ry = sort_rank(y);
+    if (rx != ry) return rx < ry ? -1 : 1;
+    if (x.t == V_BOOL) return (int)x.as.b - (int)y.as.b;
+    if (x.t == V_NUM) return x.as.n < y.as.n ? -1 : x.as.n > y.as.n ? 1 : 0;
+    if (x.t != V_STR) return 0;                     /* nil, 리스트, 맵, 함수: 서로 순서를 따지지 않는다 */
+    int n = x.as.s->len < y.as.s->len ? x.as.s->len : y.as.s->len;
+    int c = memcmp(x.as.s->chars, y.as.s->chars, n);
+    return c ? c : x.as.s->len - y.as.s->len;
+}
+/* 병합 정렬: 같은 값끼리는 원래 순서를 지킨다 */
+static void sort_entries(Entry *es, Entry *tmp, int n, bool by_val) {
+    if (n < 2) return;
+    int h = n / 2;
+    sort_entries(es, tmp, h, by_val);
+    sort_entries(es + h, tmp, n - h, by_val);
+    int i = 0, j = h, k = 0;
+    while (i < h && j < n) {
+        int c = by_val ? sort_cmp(es[i].val, es[j].val) : sort_cmp(es[i].key, es[j].key);
+        tmp[k++] = c <= 0 ? es[i++] : es[j++];
+    }
+    while (i < h) tmp[k++] = es[i++];
+    while (j < n) tmp[k++] = es[j++];
+    memcpy(es, tmp, sizeof(Entry) * n);
+}
+/* 리스트나 맵을 그 자리에서 정렬하고 그것을 돌려준다 */
+static bool sort_map(const char *fname, Value v, bool by_val, Value *out) {
+    *out = v;
+    if (v.t == V_LIST) {                            /* 리스트는 언제나 값으로 정렬한다 */
+        List *l = v.as.l;
+        if (l->count < 2) return true;
+        Entry *es = malloc(sizeof(Entry) * l->count * 2);
+        if (!es) return nerr("%s(): 메모리가 부족합니다", fname);
+        for (int i = 0; i < l->count; i++) es[i] = (Entry){l->items[i], NIL_V};
+        sort_entries(es, es + l->count, l->count, false);
+        for (int i = 0; i < l->count; i++) l->items[i] = es[i].key;
+        free(es);
+        return true;
+    }
+    if (v.t != V_MAP) return nerr("%s(): 리스트나 맵에만 쓸 수 있습니다", fname);
+    Map *m = v.as.m;
+    if (m->live < 2) return true;
+    Entry *es = malloc(sizeof(Entry) * m->live * 2);
+    if (!es) return nerr("%s(): 메모리가 부족합니다", fname);
+    int n = 0;
+    for (int i = 0; i < m->count; i++)
+        if (m->entries[i].key.t != V_UNDEF) es[n++] = m->entries[i];
+    sort_entries(es, es + n, n, by_val);
+    memcpy(m->entries, es, sizeof(Entry) * n);      /* 지운 칸 없이 앞에서부터 다시 채우고 */
+    m->count = n;
+    free(es);
+    map_rebuild(m);                                 /* 칸 번호가 바뀌었으니 index를 다시 만든다 */
     return true;
 }
-/* 문자열을 숫자로. 숫자가 아니면 nil */
-static bool n_num(int argc, Value *a, Value *out) {
-    NEED_ARGS("num", 1);
-    if (a[0].t == V_NUM) { *out = a[0]; return true; }
-    *out = NIL_V;
-    if (a[0].t != V_STR) return true;
-    const char *s = a[0].as.s->chars;
-    char *end;
-    double d = strtod(s, &end);
-    if (end == s) return true;
-    while (isspace((unsigned char)*end)) end++;
-    if (*end == '\0') *out = NUM_V(d);
-    return true;
-}
+static bool n_sort(int argc, Value *a, Value *out) { (void)argc; return sort_map("sort", a[0], false, out); }
+static bool n_sort_by_value(int argc, Value *a, Value *out) { (void)argc; return sort_map("sort_by_value", a[0], true, out); }
+
 static bool n_type(int argc, Value *a, Value *out) {
     NEED_ARGS("type", 1);
     const char *n = value_type_name(a[0]);
     *out = STR_V(str_new(n, (int)strlen(n)));
     return true;
 }
-static bool n_join(int argc, Value *a, Value *out) {
-    NEED_ARGS("join", 2);
-    if (a[0].t != V_LIST || a[1].t != V_STR) return nerr("join(): join(리스트, 구분자) 형태로 써야 합니다");
+/* ---------- 유형 변환 함수 ----------
+ * 유형 이름을 함수처럼 부르면 값을 그 유형으로 바꾼다. 바꿀 수 없는 종류의 값이면 오류.
+ *   string(값)             값을 글자로            string(29) → "29"
+ *   string(리스트, 구분자)  원소를 구분자로 이어서   string(["a", "b"], ", ") → "a, b"
+ *   number(값)             숫자로. 숫자로 읽을 수 없는 문자열이면 nil
+ *   int(값)                정수로 (소수점 아래는 버림). 읽을 수 없는 문자열이면 nil
+ *   bool(값)               nil과 false는 false, 나머지는 true
+ *   list(값)               리스트는 복사, 문자열은 글자들, 맵은 키들
+ *   map(값)                맵은 복사, [[키, 값], ...] 리스트는 맵으로 */
+static bool n_string(int argc, Value *a, Value *out) {
+    if (argc != 1 && argc != 2) return nerr("string(): string(값) 또는 string(리스트, 구분자) 형태로 써야 합니다");
     Buf b = {0};
-    for (int i = 0; i < a[0].as.l->count; i++) {
-        if (i) buf_add(&b, a[1].as.s->chars, a[1].as.s->len);
-        buf_value(&b, a[0].as.l->items[i], false, 0);
+    if (argc == 2) {
+        if (a[0].t != V_LIST || a[1].t != V_STR) return nerr("string(): 인자가 둘이면 string(리스트, 구분자) 형태로 써야 합니다");
+        for (int i = 0; i < a[0].as.l->count; i++) {
+            if (i) buf_add(&b, a[1].as.s->chars, a[1].as.s->len);
+            buf_value(&b, a[0].as.l->items[i], false, 0);
+        }
+    } else {
+        if (a[0].t == V_STR) { *out = a[0]; return true; }
+        buf_value(&b, a[0], false, 0);
     }
     *out = STR_V(str_new(b.p ? b.p : "", b.len));
     free(b.p);
     return true;
 }
+
+/* number()와 int()의 공통 부분. 바꿀 수 없는 종류면 false(오류), 읽을 수 없는 문자열이면 *out = nil */
+static bool to_number(const char *fname, Value v, Value *out) {
+    *out = NIL_V;
+    switch (v.t) {
+    case V_NUM:  *out = v; return true;
+    case V_BOOL: *out = NUM_V(v.as.b ? 1 : 0); return true;
+    case V_NIL:  return true;
+    case V_STR: {
+        const char *s = v.as.s->chars;
+        char *end;
+        while (isspace((unsigned char)*s)) s++;
+        const char *d0 = (*s == '-' || *s == '+') ? s + 1 : s;
+        if (!(isdigit((unsigned char)*d0) || (*d0 == '.' && isdigit((unsigned char)d0[1]))))
+            return true;                        /* inf, nan 같은 것은 숫자로 보지 않는다 */
+        if (d0[0] == '0' && (d0[1] == 'x' || d0[1] == 'X')) return true;
+        double d = strtod(s, &end);
+        while (isspace((unsigned char)*end)) end++;
+        if (*end == '\0' && d - d == 0) *out = NUM_V(d);
+        return true;
+    }
+    default:
+        return nerr("%s(): %s 값은 숫자로 바꿀 수 없습니다", fname, value_type_name(v));
+    }
+}
+static bool n_number(int argc, Value *a, Value *out) {
+    NEED_ARGS("number", 1);
+    return to_number("number", a[0], out);
+}
+static bool n_int(int argc, Value *a, Value *out) {
+    NEED_ARGS("int", 1);
+    if (!to_number("int", a[0], out)) return false;
+    if (out->t == V_NUM) out->as.n = trunc(out->as.n);
+    return true;
+}
+static bool n_bool(int argc, Value *a, Value *out) {
+    NEED_ARGS("bool", 1);
+    *out = BOOL_V(!(a[0].t == V_NIL || (a[0].t == V_BOOL && !a[0].as.b)));
+    return true;
+}
+static bool n_list(int argc, Value *a, Value *out) {
+    NEED_ARGS("list", 1);
+    if (a[0].t != V_LIST && a[0].t != V_MAP && a[0].t != V_STR)
+        return nerr("list(): %s 값은 리스트로 바꿀 수 없습니다 (리스트, 문자열, 맵만 됩니다)", value_type_name(a[0]));
+    List *l = list_new();                       /* a[0]은 스택에 있으므로 GC로부터 안전 */
+    if (a[0].t == V_LIST) {
+        List *src = a[0].as.l;
+        list_reserve(l, src->count);
+        for (int i = 0; i < src->count; i++) list_push(l, src->items[i]);
+    } else if (a[0].t == V_MAP) {
+        Map *m = a[0].as.m;
+        list_reserve(l, m->live);
+        for (int i = 0; i < m->count; i++)
+            if (m->entries[i].key.t != V_UNDEF) list_push(l, m->entries[i].key);
+    } else {
+        Str *s = a[0].as.s;
+        tmp_push(LIST_V(l));                    /* 글자 문자열을 만드는 동안 리스트를 보호 */
+        for (int i = 0; i < s->len;) {
+            int n = utf8_len((uint8_t)s->chars[i]);
+            if (i + n > s->len) n = s->len - i;
+            Str *piece = str_new(s->chars + i, n);
+            list_push(l, STR_V(piece));
+            i += n;
+        }
+        tmp_pop();
+    }
+    *out = LIST_V(l);
+    return true;
+}
+static bool n_map(int argc, Value *a, Value *out) {
+    NEED_ARGS("map", 1);
+    if (a[0].t != V_MAP && a[0].t != V_LIST)
+        return nerr("map(): %s 값은 맵으로 바꿀 수 없습니다 (맵이나 [[키, 값], ...] 리스트만 됩니다)", value_type_name(a[0]));
+    Map *m = map_new();
+    if (a[0].t == V_MAP) {
+        Map *src = a[0].as.m;
+        for (int i = 0; i < src->count; i++)
+            if (src->entries[i].key.t != V_UNDEF) map_set(m, src->entries[i].key, src->entries[i].val);
+    } else {
+        List *src = a[0].as.l;
+        for (int i = 0; i < src->count; i++) {
+            Value pair = src->items[i];
+            if (pair.t != V_LIST || pair.as.l->count != 2)
+                return nerr("map(): 리스트의 원소는 [키, 값] 꼴이어야 합니다 (%d번 위치의 원소가 아닙니다)", i);
+            Value k = pair.as.l->items[0];
+            if (!valid_key(k)) return nerr("map(): 맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
+            if (reserved_key_value(k)) return nerr("map(): " RESERVED_KEY_MSG, k.as.s->chars);
+            map_set(m, k, pair.as.l->items[1]);
+        }
+    }
+    *out = MAP_V(m);
+    return true;
+}
+
 /* split(문자열, 구분자). 구분자가 ""이면 글자 하나씩 나눈다 */
+
 static bool n_split(int argc, Value *a, Value *out) {
     NEED_ARGS("split", 2);
     if (a[0].t != V_STR || a[1].t != V_STR) return nerr("split(): split(문자열, 구분자) 형태로 써야 합니다");
@@ -2845,20 +3498,68 @@ static bool n_input(int argc, Value *a, Value *out) {
     if (argc == 1) { print_value(a[0]); fflush(stdout); }
     Buf b = {0};
     int c;
-    bool any = false;
-    while ((c = getchar()) != EOF) {
-        any = true;
+    while ((c = getchar()) != EOF) {                /* 입력이 끝났으면(EOF) 빈 문자열. 언제나 문자열을 돌려준다 */
         if (c == '\n') break;
         char ch = (char)c;
         buf_add(&b, &ch, 1);
     }
-    if (!any) { *out = NIL_V; free(b.p); return true; }
     if (b.len && b.p[b.len - 1] == '\r') b.len--;
+    {                                               /* 로그: 화면처럼 안내 글 바로 뒤에 입력받은 글 */
+        Buf l = {0};
+        if (argc == 1) buf_value(&l, a[0], false, 0);
+        buf_add(&l, b.p ? b.p : "", b.len);
+        log_line(NULL, l.p, l.len, true);
+        free(l.p);
+    }
     *out = STR_V(str_new(b.p ? b.p : "", b.len));
     free(b.p);
     return true;
 }
 
+/* args(): 실행할 때 스크립트 이름 뒤에 적은 인자들을 문자열 리스트로 돌려준다.
+ *   ./myna 스크립트.myn 가 나 3   →   args() == ["가", "나", "3"] */
+static int script_argc;
+static char **script_argv;
+static bool n_args(int argc, Value *a, Value *out) {
+    (void)a;
+    NEED_ARGS("args", 0);
+    List *l = list_new();
+    tmp_push(LIST_V(l));                            /* 문자열을 만드는 동안 리스트를 보호 */
+    for (int i = 0; i < script_argc; i++) {
+        Str *s = str_new(script_argv[i], (int)strlen(script_argv[i]));
+        list_push(l, STR_V(s));
+    }
+    tmp_pop();
+    *out = LIST_V(l);
+    return true;
+}
+
+/* log(값, ...): 로그 파일에 "값 값 ..." 한 줄을 남긴다. 화면에는 나오지 않는다 */
+static bool n_log(int argc, Value *a, Value *out) {
+    if (!log_open()) return nerr("log(): 로그 파일 '%s'을(를) 열 수 없습니다", log_path ? log_path : "");
+    Buf b = {0};
+    for (int i = 0; i < argc; i++) {
+        if (i) buf_add(&b, " ", 1);
+        buf_value(&b, a[i], false, 0);
+    }
+    log_line(NULL, b.p, b.len, true);
+    free(b.p);
+    *out = NIL_V;
+    return true;
+}
+
+/* sleep(초): 그 시간만큼 멈춘다. 소수도 된다: sleep(0.5) */
+static bool n_sleep(int argc, Value *a, Value *out) {
+    NEED_ARGS("sleep", 1);
+    if (a[0].t != V_NUM || !(a[0].as.n >= 0) || a[0].as.n > 1e9) return nerr("sleep(): 0 이상의 초(숫자)가 필요합니다");
+    fflush(stdout);                                 /* 멈추기 전에 지금까지의 출력을 내보낸다 */
+    struct timespec ts;
+    ts.tv_sec = (time_t)a[0].as.n;
+    ts.tv_nsec = (long)((a[0].as.n - (double)ts.tv_sec) * 1e9);
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
+    *out = NIL_V;
+    return true;
+}
 
 /* gc(): 지금 바로 가비지 컬렉션을 실행하고, 해제한 바이트 수를 돌려준다.
  * 인자와 실행 중인 값은 모두 스택에 있으므로(호출 전에 SYNC) 여기서 수집해도 안전하다. */
@@ -2889,7 +3590,7 @@ static bool n_from_json(int argc, Value *a, Value *out) {
 }
 
 /* ---------- AI 에이전트 호출 ----------
- * agent 호출은 n_agent(에이전트 번호, 유형, 프롬프트 조각...) 호출로 컴파일된다.
+ * ask 호출은 n_agent(에이전트 번호, 유형, 프롬프트 조각...) 호출로 컴파일된다.
  * 유형이 없거나 string이면 답을 문자열 그대로 돌려주고, 그 밖에는 유형을 JSON Schema로 바꿔
  * 에이전트에 넘긴 뒤 돌아온 값이 유형과 맞는지 한 번 더 검사한다.
  * 에이전트는 모두 명령줄 프로그램으로 실행한다. 셸을 거치지 않으므로 프롬프트에 어떤 글자가 있어도 안전하다. */
@@ -2986,7 +3687,34 @@ static const char *spawn_capture(char **argv, const char *dir, const char *in, i
 }
 
 /* 유형을 지정한 호출의 결과 확인. v는 {"value": 결과} 또는 결과 그 자체 */
+/* 값 안 어딘가에 예약어와 같은 맵 키가 있으면 그 키를 돌려준다 */
+static const char *find_reserved_key(Value v, int depth) {
+    if (depth > 200) return NULL;
+    if (v.t == V_LIST) {
+        for (int i = 0; i < v.as.l->count; i++) {
+            const char *r = find_reserved_key(v.as.l->items[i], depth + 1);
+            if (r) return r;
+        }
+    } else if (v.t == V_MAP) {
+        Map *m = v.as.m;
+        for (int i = 0; i < m->count; i++) {
+            if (m->entries[i].key.t == V_UNDEF) continue;
+            if (reserved_key_value(m->entries[i].key)) return m->entries[i].key.as.s->chars;
+            const char *r = find_reserved_key(m->entries[i].val, depth + 1);
+            if (r) return r;
+        }
+    }
+    return NULL;
+}
+
+static bool agent_typed_inner(Value v, Value spec, Value *out);
 static bool agent_typed(Value v, Value spec, Value *out) {
+    if (!agent_typed_inner(v, spec, out)) return false;
+    const char *r = find_reserved_key(*out, 0);
+    if (r) return nerr("에이전트의 답에 예약어와 같은 맵 키 '%s'가 있습니다. 예약어는 맵의 키로 쓸 수 없습니다", r);
+    return true;
+}
+static bool agent_typed_inner(Value v, Value spec, Value *out) {
     Value inner;
     if (v.t == V_MAP && map_get_cstr(v.as.m, "value", &inner)) {
         if (type_matches(inner, spec)) { *out = inner; return true; }
@@ -3047,7 +3775,10 @@ static bool agent_claude(const Agent *ag, Buf *prompt, Value spec, bool text_mod
 
     Value res;
     const char *je;
-    if (so.len == 0 || !json_decode(so.p, so.len, &res, &je)) {
+    json_allow_reserved = true;
+    bool decoded = so.len > 0 && json_decode(so.p, so.len, &res, &je);
+    json_allow_reserved = false;
+    if (!decoded) {
         trim_end(&se);
         trim_end(&so);
         if (status == 127 || status == 126)
@@ -3088,11 +3819,16 @@ done:
 /* 에이전트가 쓴 글에서 JSON 꺼내기: 그대로 읽어 보고, 안 되면 코드 블록 표시나 앞뒤 말을 걷어낸다 */
 static bool agent_parse_json(const char *s, int n, Value *out) {
     const char *e;
-    if (json_decode(s, n, out, &e)) return true;
-    int a = 0, z = n;
-    while (a < z && s[a] != '{' && s[a] != '[') a++;
-    while (z > a && s[z - 1] != '}' && s[z - 1] != ']') z--;
-    return z > a && json_decode(s + a, z - a, out, &e);
+    bool ok = true;
+    json_allow_reserved = true;                 /* 예약어 키는 agent_typed가 알맞은 말로 알려 준다 */
+    if (!json_decode(s, n, out, &e)) {
+        int a = 0, z = n;
+        while (a < z && s[a] != '{' && s[a] != '[') a++;
+        while (z > a && s[z - 1] != '}' && s[z - 1] != ']') z--;
+        ok = z > a && json_decode(s + a, z - a, out, &e);
+    }
+    json_allow_reserved = false;
+    return ok;
 }
 
 /* ----- 그 밖의 CLI (codex, gemini, cli): 표준 출력이 곧 답이다 -----
@@ -3173,13 +3909,38 @@ static bool n_agent(int argc, Value *a, Value *out) {
     }
 
     if (prompt.len > 100000) { nerr("프롬프트가 너무 깁니다 (10만 바이트까지)"); goto done; }
+    {                                           /* 로그: 프롬프트는 100자까지만, 넘으면 말줄임표. 줄바꿈은 공백으로 */
+        Buf l = {0};
+        int chars = 0, i = 0;
+        buf_str(&l, ag->name);
+        buf_str(&l, ": ");
+        while (i < prompt.len && chars < 100) {
+            int n = utf8_len((uint8_t)prompt.p[i]);
+            if (i + n > prompt.len) n = prompt.len - i;
+            if (prompt.p[i] == '\n' || prompt.p[i] == '\r') buf_add(&l, " ", 1);
+            else buf_add(&l, prompt.p + i, n);
+            i += n;
+            chars++;
+        }
+        if (i < prompt.len) buf_str(&l, "…");
+        log_line("ask", l.p, l.len, true);
+        free(l.p);
+    }
     ok = ag->kind->claude ? agent_claude(ag, &prompt, spec, text_mode, schema.p, out)
                           : agent_cli(ag, &prompt, spec, text_mode, schema.p, out);
+    if (ok) {                                   /* 로그: 돌려받은 결과 (오류는 [error]로 남는다) */
+        Buf l = {0};
+        buf_str(&l, ag->name);
+        buf_str(&l, ": ");
+        buf_value(&l, *out, false, 0);
+        log_line("answer", l.p, l.len, true);
+        free(l.p);
+    }
 done:
     if (!ok) {                                  /* 어느 에이전트에서 난 오류인지 앞에 붙인다 */
         char msg[sizeof nerr_msg];
         snprintf(msg, sizeof msg, "%s", nerr_msg);
-        snprintf(nerr_msg, sizeof nerr_msg, "agent(%s): %s", ag->name, msg);
+        snprintf(nerr_msg, sizeof nerr_msg, "ask(%s): %s", ag->name, msg);
     }
     free(prompt.p);
     free(schema.p);
@@ -3211,15 +3972,33 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "-d") == 0) dump = true;
         else if (strcmp(argv[i], "--gc-stress") == 0) gc_stress = true;
         else if (strcmp(argv[i], "--manual-gc") == 0) gc_manual = true;
-        else path = argv[i];
+        else if (strcmp(argv[i], "--log") == 0) {
+            if (i + 1 >= argc) { fprintf(stderr, "--log 뒤에 로그 파일 경로가 필요합니다\n"); return 64; }
+            log_path = argv[++i];
+        }
+        else {                                      /* 스크립트 이름 뒤는 모두 스크립트의 인자: args() */
+            path = argv[i];
+            script_argc = argc - i - 1;
+            script_argv = argv + i + 1;
+            break;
+        }
     }
-    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] [--manual-gc] 파일.myn\n"); return 64; }
+    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] [--manual-gc] [--log 로그파일] 파일.myn [인자...]\n"); return 64; }
+    log_script = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    if (!log_path) {                                /* 기본 로그 파일: 스크립트 이름의 .myn을 .log로 */
+        size_t n = strlen(path);
+        if (n > 4 && strcmp(path + n - 4, ".myn") == 0) n -= 4;
+        log_path = malloc(n + 5);
+        if (!log_path) return 70;
+        memcpy(log_path, path, n);
+        strcpy(log_path + n, ".log");
+    }
 
     static const struct { const char *name; NativeFn fn; } natives[] = {
         {"clock", n_clock}, {"sqrt", n_sqrt}, {"floor", n_floor}, {"len", n_len},
-        {"push", n_push}, {"pop", n_pop}, {"remove", n_remove}, {"keys", n_keys},
-        {"values", n_values}, {"str", n_str}, {"num", n_num}, {"type", n_type},
-        {"join", n_join}, {"split", n_split}, {"input", n_input},
+        
+        {"type", n_type},
+        {"split", n_split}, {"input", n_input}, {"args", n_args}, {"log", n_log}, {"sleep", n_sleep},
         {"to_json", n_to_json}, {"from_json", n_from_json}, {"gc", n_gc},
     };
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);

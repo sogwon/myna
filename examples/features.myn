@@ -2,28 +2,28 @@
 
 # ---- 리스트 ----
 let 과일 = ["사과", "배", "귤"]
-push(과일, "포도")
-print 과일, len(과일)
-print 과일[0], 과일[-1]          # 음수 인덱스는 뒤에서부터
+과일.push("포도")
+print(과일, len(과일))
+print(과일[0], 과일[-1])          # 음수 인덱스는 뒤에서부터
 과일[1] = "복숭아"
-print 과일
+print(과일)
 
 for f in 과일 {
   if f == "귤" { continue }
-  print "-", f
+  print("-", f)
 }
 
 # ---- 맵 ----
-let 사람 = {이름: "민지", 나이: 29, "취미": ["등산", "독서"]}
-print 사람
-print 사람.이름, 사람["나이"]
-사람.나이 += 1
-사람.도시 = "서울"
-print 사람.나이, 사람.도시, 사람.없는키
-print "도시" in 사람, "직업" in 사람
-for k in 사람 { print k, "=>", 사람[k] }
-remove(사람, "취미")
-print keys(사람), values(사람)
+let 사람 = {"이름": "민지", "나이": 29, "취미": ["등산", "독서"]}
+print(사람)
+print(사람["이름"], 사람["나이"])
+사람["나이"] += 1
+사람["도시"] = "서울"
+print(사람["나이"], 사람["도시"], 사람["없는키"])
+print("도시" in 사람, "직업" in 사람)
+for k in 사람 { print(k, "=>", 사람[k]) }
+사람.remove("취미")
+print(list(사람))                         # 키들
 
 # ---- 단어 세기 ----
 fn word_count(text) {
@@ -33,7 +33,7 @@ fn word_count(text) {
   }
   return counts
 }
-print word_count("나는 오늘 나는 내일 오늘 나는")
+print(word_count("나는 오늘 나는 내일 오늘 나는"))
 
 # ---- break / continue / while ----
 let n = 0
@@ -41,38 +41,84 @@ while true {
   n += 1
   if n % 2 == 0 { continue }
   if n > 7 { break }
-  print "홀수", n
+  print("홀수", n)
 }
 
 # ---- 중첩 반복과 break ----
 for i in 0..5 {
   for j in 0..5 {
     if j > i { break }
-    if j == i { print i, j }
+    if j == i { print(i, j) }
   }
 }
 
 # ---- 문자열 ----
-for ch in "한글ok" { print ch }
-print len("한글ok"), "글" in "한글", join(["a", "b", "c"], "-")
-print split("a,b,,c", ","), split("가나다", "")
+for ch in "한글ok" { print(ch) }
+print(len("한글ok"), "글" in "한글", string(["a", "b", "c"], "-"))
+print(split("a,b,,c", ","), split("가나다", ""))
 fn print_me() { return 1 }
-print str(3.5) + "!", num("42") + 1, num("abc"), type([]), type({}), type(print_me)
+print(string(3.5) + "!", number("42") + 1, number("abc"), type([]), type({}), type(print_me))
 
 # ---- 복합 대입 ----
 let x = 10
 x -= 3
 x *= 2
 x /= 7
-print x
+print(x)
 
 # ---- not 은 비교보다 약하게 ----
-print not 1 == 2, not (1 == 1)
+print(not 1 == 2, not (1 == 1))
 
 # ---- 리스트 안의 리스트, 자기 자신을 담은 리스트 ----
 let 행렬 = [[1, 2], [3, 4]]
 행렬[1][0] = 30
-print 행렬, 행렬[1]
+print(행렬, 행렬[1])
 let 자기 = []
-push(자기, 자기)
-print 자기
+자기.push([자기])
+print(자기)
+
+# ---- 문자열에 값 넣기: ${식} ----
+let 이름표 = {"이름": "민지", "점수": [90, 85.5]}
+let 횟수 = 3
+print("횟수: ${횟수}, 다음: ${횟수 + 1}")
+print("이름: ${이름표["이름"]}, 점수: ${이름표["점수"]}")
+print("글자 그대로: \${횟수}")
+
+# ---- 맵의 키는 일반 식: 글자는 따옴표를 붙이고, 따옴표 없는 이름은 변수 ----
+let 과목 = "수학"
+let 성적 = {"국어": 90, 과목: 85, "기말 " + 과목: 70}
+print(성적)
+print(성적["국어"], 성적[과목])
+
+# ---- 리스트의 메서드: shift pop push remove sort ----
+let 줄 = [1, 2, 3]
+print(줄.shift(), 줄.pop(), 줄)            # 앞에서 빼기, 뒤에서 빼기
+줄.push(5)                              # 뒤에 더하기
+줄.push([7, 8])                         # 뒤에 리스트 더하기
+print(줄)
+줄.push([5, 1]).remove(5)                # 값이 5인 원소를 모두 뺀다
+print(줄.sort(), 줄[9])                  # 값으로 정렬. 없는 자리는 nil
+
+# ---- 맵의 메서드: push remove sort sort_by_value ----
+let 설정 = {"색": "파랑", "크기": 10}
+설정["굵게"] = true                        # 키:값 추가
+설정.push({"크기": 20, "줄": 3, "칸": 4})       # 맵을 추가. 같은 키는 뒤 맵의 값
+print(설정)
+설정.remove("굵게")                       # 키로 삭제
+설정.remove(["줄", "칸", "없는키"])        # 리스트를 키로 삭제
+print(설정)
+let 점수표 = {"민지": 90, "가람": 75, "하늘": 82}
+print(점수표.sort())                       # 키로 정렬. 원래 맵의 순서가 바뀐다
+점수표.sort_by_value()                     # 값으로 정렬
+print(점수표)
+
+# ---- 내용 비교 ----
+print([1, [2, 3]] == [1, [2, 3]], [1, 2] == [2, 1])
+print({"가": 1, "나": [2]} == {"나": [2], "가": 1})      # 맵은 순서를 따지지 않는다
+print([1, 2] in [[1, 2], [3]])
+
+# ---- 유형 변환: 유형 이름을 함수처럼 부른다 ----
+print(string(29) + "살", string(["a", "b", "c"], "-"))
+print(number("3.5") + 1, number("abc"), int("-2.9"), int(7.9))
+print(bool(0), bool(nil), list("가나"), list({"x": 1, "y": 2}))
+print(map([["a", 1], ["b", 2]]), list([1, 2]) == [1, 2])
