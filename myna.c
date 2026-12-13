@@ -3126,7 +3126,7 @@ static bool n_len(int argc, Value *a, Value *out) {
  *                       (리스트 자체를 원소 하나로 넣으려면 한 번 더 감싼다: xs.push([[1, 2]]))
  *   m.set(키, 값)       키:값 추가 (있는 키면 값을 바꾼다)
  *   m.remove(키)        키로 키:값 삭제.  m.remove([키, ...])는 여러 개 삭제. 없는 키와
- *                       리스트 안의 키가 될 수 없는 값은 그냥 넘어간다
+ *                       키가 될 수 없는 값(nil 등)은 그냥 넘어간다
  *   m.add(맵)           맵을 추가 (같은 키는 뒤 맵의 값)
  *   m.sort()            키로 정렬한 새 맵
  *   m.sort_by_value()   값으로 정렬한 새 맵
@@ -3192,10 +3192,8 @@ static bool n_remove(int argc, Value *a, Value *out) {
         List *ks = a[1].as.l;
         for (int i = 0; i < ks->count; i++)             /* 키가 될 수 없는 값은 없는 키처럼 그냥 넘어간다 */
             if (valid_key(ks->items[i])) map_remove(a[0].as.m, ks->items[i]);
-    } else if (valid_key(a[1])) {
+    } else if (valid_key(a[1])) {                       /* nil처럼 키가 될 수 없는 값도 그냥 넘어간다 */
         map_remove(a[0].as.m, a[1]);
-    } else {
-        return nerr("remove(): 인자는 키 하나이거나 키의 리스트여야 합니다");
     }
     *out = a[0];
     return true;
