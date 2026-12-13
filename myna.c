@@ -230,6 +230,38 @@ static bool values_equal(Value a, Value b) {
 /* 맵 키로 쓸 수 있는 값: 문자열, 숫자, 불리언 */
 static bool valid_key(Value k) { return k.t == V_STR || k.t == V_NUM || k.t == V_BOOL; }
 
+/* 예약어(if, let, list, ...)와 같은 글자는 맵의 키로 쓸 수 없다.
+ * 맵을 만들 때, m[키] = 값으로 넣을 때, JSON을 읽을 때 모두 검사한다 */
+static bool is_reserved_word(const char *s, int n);
+static bool reserved_key_value(Value k) {
+    if (k.t != V_STR) return false;
+    Str *s = k.as.s;
+    /* 빠른 거름: 예약어는 영문 소문자 2~8자이고, 첫 글자마다 가능한 길이가 정해져 있다 (비트 n = 길이 n) */
+    static const uint16_t lens[26] = {
+        ['a' - 'a'] = 1 << 3 | 1 << 5,          /* and any ask agent */
+        ['b' - 'a'] = 1 << 4 | 1 << 5,          /* bool break */
+        ['c' - 'a'] = 1 << 8,                   /* continue */
+        ['e' - 'a'] = 1 << 4,                   /* else */
+        ['f' - 'a'] = 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5,   /* fn for free false */
+        ['i' - 'a'] = 1 << 2 | 1 << 3,          /* if in int */
+        ['l' - 'a'] = 1 << 3 | 1 << 4,          /* let list */
+        ['m' - 'a'] = 1 << 3,                   /* map */
+        ['n' - 'a'] = 1 << 3 | 1 << 6,          /* nil not number */
+        ['o' - 'a'] = 1 << 2,                   /* or */
+        ['p' - 'a'] = 1 << 5,                   /* print */
+        ['r' - 'a'] = 1 << 6,                   /* return */
+        ['s' - 'a'] = 1 << 6,                   /* string */
+        ['t' - 'a'] = 1 << 4,                   /* true */
+        ['w' - 'a'] = 1 << 5,                   /* while */
+    };
+    unsigned c = (unsigned char)s->chars[0] - 'a';
+    if (s->len > 8 || c >= 26 || !(lens[c] >> s->len & 1)) return false;
+    return is_reserved_word(s->chars, s->len);
+}
+#define RESERVED_KEY_MSG "예약어 '%s'는 맵의 키로 쓸 수 없습니다"
+/* 에이전트 CLI가 낸 출력의 겉봉투를 읽을 때는 검사를 잠시 끈다 (알맹이는 꺼낸 뒤에 따로 검사한다) */
+static bool json_allow_reserved;
+
 static uint32_t hash_value(Value k) {
     switch (k.t) {
     case V_STR:  return k.as.s->hash;
@@ -675,6 +707,13 @@ static bool jp_value(JP *j, Value *out, int depth) {
             if (j->p >= j->end || *j->p != '"') { j->err = "객체의 키는 문자열이어야 합니다"; tmp_pop(); return false; }
             Str *k = jp_string(j);
             if (!k) { tmp_pop(); return false; }
+            if (!json_allow_reserved && reserved_key_value(STR_V(k))) {
+                static char msg[96];
+                snprintf(msg, sizeof msg, RESERVED_KEY_MSG, k->chars);
+                j->err = msg;
+                tmp_pop();
+                return false;
+            }
             tmp_push(STR_V(k));
             jp_ws(j);
             if (j->p >= j->end || *j->p != ':') { j->err = "키 뒤에 ':'가 필요합니다"; tmp_pop(); tmp_pop(); return false; }
@@ -1140,6 +1179,8 @@ static TType keyword(const char *s, int n) {
     return T_IDENT;
 }
 
+static bool is_reserved_word(const char *s, int n) { return keyword(s, n) != T_IDENT; }
+
 /* 여는 따옴표 다음부터 닫는 따옴표까지 읽는다.
  * ${식} 안은 코드이므로 그 안의 따옴표는 문자열을 닫지 않는다: "이름: ${m["이름"]}" */
 static bool lex_string_rest(void) {
@@ -1292,8 +1333,8 @@ static bool bad_key(void) {
         error_cur("맵의 키에는 따옴표를 쓰지 않습니다. {이름: 값}으로 적고, 변수의 값을 키로 쓰려면 {${변수}: 값}으로 적으세요");
         return true;
     }
-    if (check(T_TYPE)) {
-        error_cur("유형 이름은 예약어라서 키 이름으로 그대로 쓸 수 없습니다. {${\"list\"}: 값}처럼 ${ } 안에 문자열로 적으세요");
+    if (!check(T_IDENT) && !check(T_NUMBER) && is_reserved_word(P.cur.start, P.cur.len)) {
+        error_cur("예약어는 맵의 키로 쓸 수 없습니다. 다른 이름을 쓰세요");
         return true;
     }
     return false;
@@ -1431,7 +1472,7 @@ static Value parse_type(void) {
             if (bad_key()) break;
             if (match(T_IDENT)) k = str_new(P.prev.start, P.prev.len);
             else if (match(T_INTERP)) {                      /* ${"글자"}: 이름으로 적을 수 없는 키 */
-                consume(T_STRING, "유형 표기의 ${ } 안에는 문자열 하나만 쓸 수 있습니다 (예: ${\"list\"})");
+                consume(T_STRING, "유형 표기의 ${ } 안에는 문자열 하나만 쓸 수 있습니다 (예: ${\"기말 점수\"})");
                 if (P.panic) break;
                 no_interp();
                 int kl;
@@ -1441,6 +1482,7 @@ static Value parse_type(void) {
                 consume(T_RBRACE, "${ }는 '}'로 닫아야 합니다");
             }
             else { error_cur("맵 유형의 키 이름이 필요합니다"); break; }
+            if (reserved_key_value(STR_V(k))) { error("예약어는 맵의 키로 쓸 수 없습니다"); break; }
             consume(T_COLON, "맵 유형의 키 뒤에 ':'가 필요합니다");
             map_set(m, STR_V(k), parse_type());
             if (!match(T_COMMA)) break;
@@ -2761,6 +2803,7 @@ static bool run(Fn *script) {
         Value *base = sp - 2 * n;
         for (int i = 0; i < n; i++) {
             if (!valid_key(base[2 * i])) ERR("맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
+            if (reserved_key_value(base[2 * i])) ERR(RESERVED_KEY_MSG, base[2 * i].as.s->chars);
             map_set(m, base[2 * i], base[2 * i + 1]);
         }
         sp = base;
@@ -2795,6 +2838,7 @@ static bool run(Fn *script) {
             o.as.l->items[i] = v;
         } else if (o.t == V_MAP) {
             if (!valid_key(k)) ERR("맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
+            if (reserved_key_value(k)) ERR(RESERVED_KEY_MSG, k.as.s->chars);
             map_set(o.as.m, k, v);
         } else {
             ERR("이 값에는 인덱스로 넣을 수 없습니다");
@@ -3182,7 +3226,34 @@ static const char *spawn_capture(char **argv, const char *dir, const char *in, i
 }
 
 /* 유형을 지정한 호출의 결과 확인. v는 {"value": 결과} 또는 결과 그 자체 */
+/* 값 안 어딘가에 예약어와 같은 맵 키가 있으면 그 키를 돌려준다 */
+static const char *find_reserved_key(Value v, int depth) {
+    if (depth > 200) return NULL;
+    if (v.t == V_LIST) {
+        for (int i = 0; i < v.as.l->count; i++) {
+            const char *r = find_reserved_key(v.as.l->items[i], depth + 1);
+            if (r) return r;
+        }
+    } else if (v.t == V_MAP) {
+        Map *m = v.as.m;
+        for (int i = 0; i < m->count; i++) {
+            if (m->entries[i].key.t == V_UNDEF) continue;
+            if (reserved_key_value(m->entries[i].key)) return m->entries[i].key.as.s->chars;
+            const char *r = find_reserved_key(m->entries[i].val, depth + 1);
+            if (r) return r;
+        }
+    }
+    return NULL;
+}
+
+static bool agent_typed_inner(Value v, Value spec, Value *out);
 static bool agent_typed(Value v, Value spec, Value *out) {
+    if (!agent_typed_inner(v, spec, out)) return false;
+    const char *r = find_reserved_key(*out, 0);
+    if (r) return nerr("에이전트의 답에 예약어와 같은 맵 키 '%s'가 있습니다. 예약어는 맵의 키로 쓸 수 없습니다", r);
+    return true;
+}
+static bool agent_typed_inner(Value v, Value spec, Value *out) {
     Value inner;
     if (v.t == V_MAP && map_get_cstr(v.as.m, "value", &inner)) {
         if (type_matches(inner, spec)) { *out = inner; return true; }
@@ -3243,7 +3314,10 @@ static bool agent_claude(const Agent *ag, Buf *prompt, Value spec, bool text_mod
 
     Value res;
     const char *je;
-    if (so.len == 0 || !json_decode(so.p, so.len, &res, &je)) {
+    json_allow_reserved = true;
+    bool decoded = so.len > 0 && json_decode(so.p, so.len, &res, &je);
+    json_allow_reserved = false;
+    if (!decoded) {
         trim_end(&se);
         trim_end(&so);
         if (status == 127 || status == 126)
@@ -3284,11 +3358,16 @@ done:
 /* 에이전트가 쓴 글에서 JSON 꺼내기: 그대로 읽어 보고, 안 되면 코드 블록 표시나 앞뒤 말을 걷어낸다 */
 static bool agent_parse_json(const char *s, int n, Value *out) {
     const char *e;
-    if (json_decode(s, n, out, &e)) return true;
-    int a = 0, z = n;
-    while (a < z && s[a] != '{' && s[a] != '[') a++;
-    while (z > a && s[z - 1] != '}' && s[z - 1] != ']') z--;
-    return z > a && json_decode(s + a, z - a, out, &e);
+    bool ok = true;
+    json_allow_reserved = true;                 /* 예약어 키는 agent_typed가 알맞은 말로 알려 준다 */
+    if (!json_decode(s, n, out, &e)) {
+        int a = 0, z = n;
+        while (a < z && s[a] != '{' && s[a] != '[') a++;
+        while (z > a && s[z - 1] != '}' && s[z - 1] != ']') z--;
+        ok = z > a && json_decode(s + a, z - a, out, &e);
+    }
+    json_allow_reserved = false;
+    return ok;
 }
 
 /* ----- 그 밖의 CLI (codex, gemini, cli): 표준 출력이 곧 답이다 -----

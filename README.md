@@ -105,7 +105,8 @@ fn 요약(글: string) -> {제목: string, 핵심: [string]} {
 - 맵을 만들 때 키는 따옴표 없이 적습니다: `{이름: "민지"}`. 변수의 값이나 이름으로 적을 수 없는 키는 `${식}`으로 적습니다: `{${과목}: 85, ${"기말 점수"}: 70}`. `{"이름": 1}`은 컴파일 오류입니다.
 - 맵의 값은 `m["이름"]`이나 `m[키변수]`로 읽고 씁니다. `m.이름` 표기는 없습니다.
 - 선택적 유형 표기: `int number string bool any list map fn`, `[T]`, `{키: T}`, `"a"|"b"`, `T?`. 적은 곳만 실행 중에 검사합니다.
-- 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다. 맵을 만들 때의 키 이름으로도 그대로 쓸 수 없으며, 그런 키는 `{${"list"}: [1]}`처럼 `${ }` 안에 문자열로 적습니다. 유형 표기에서도 같습니다: `-> {${"list"}: [int]}`.
+- 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다.
+- 예약어와 같은 글자는 맵의 키로 쓸 수 없습니다. `{list: 1}`, `{${"if"}: 1}`, `m["free"] = 1`은 모두 오류이고, `from_json`이나 에이전트의 답에 그런 키가 들어 있어도 오류입니다.
 - 내장 함수: `print len push pop remove keys values str num type join split input to_json from_json gc` 등
 
 ## 변수 해제
