@@ -1086,6 +1086,7 @@ typedef enum {
     T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ,
     T_EQ, T_EQEQ, T_BANGEQ, T_LT, T_LE, T_GT, T_GE,
     T_IDENT, T_STRING, T_NUMBER,
+    T_TYPE,                 /* 유형 이름: int number string bool any list map */
     T_AGENT, T_AND, T_ASK, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_FREE, T_IF, T_IN, T_LET,
     T_NIL, T_NOT, T_OR, T_PRINT, T_RETURN, T_TRUE, T_WHILE,
     T_ERROR, T_EOF
@@ -1128,6 +1129,10 @@ static TType keyword(const char *s, int n) {
     };
     for (size_t i = 0; i < sizeof kw / sizeof kw[0]; i++)
         if ((int)strlen(kw[i].k) == n && memcmp(kw[i].k, s, n) == 0) return kw[i].t;
+    /* 유형 이름도 예약어다. 변수나 함수 이름으로 쓸 수 없다 */
+    static const char *const types[] = {"int", "number", "string", "bool", "any", "list", "map"};
+    for (size_t i = 0; i < sizeof types / sizeof types[0]; i++)
+        if ((int)strlen(types[i]) == n && memcmp(types[i], s, n) == 0) return T_TYPE;
     return T_IDENT;
 }
 
@@ -1238,6 +1243,13 @@ static void advance(void) {
 static bool check(TType t) { return P.cur.type == t; }
 static bool match(TType t) { if (!check(t)) return false; advance(); return true; }
 static void consume(TType t, const char *m) { if (check(t)) advance(); else error_cur(m); }
+/* 새 이름을 받는 자리. 유형 이름이 오면 예약어라고 알려 준다 */
+static void consume_name(const char *m) {
+    if (check(T_TYPE)) error_cur("유형 이름(int, number, string, bool, any, list, map)은 예약어라서 이름으로 쓸 수 없습니다");
+    else consume(T_IDENT, m);
+}
+/* 맵의 키나 '.' 뒤의 필드 이름. 여기서는 유형 이름도 그냥 글자로 받는다 (예: 결과.list, {string: 1}) */
+static bool match_key(void) { return match(T_IDENT) || match(T_TYPE); }
 
 static Chunk *chunk(void) { return &C->fn->chunk; }
 static void emit(uint8_t b) { chunk_write(chunk(), b, P.prev.line); }
@@ -1368,7 +1380,7 @@ static Value parse_type(void) {
         Map *m = map_new();
         while (!check(T_RBRACE) && !check(T_EOF)) {
             Str *k;
-            if (match(T_IDENT)) k = str_new(P.prev.start, P.prev.len);
+            if (match_key()) k = str_new(P.prev.start, P.prev.len);
             else if (match(T_STRING)) k = str_new(P.prev.start + 1, P.prev.len - 2);
             else { error_cur("맵 유형의 키 이름이 필요합니다"); break; }
             consume(T_COLON, "맵 유형의 키 뒤에 ':'가 필요합니다");
@@ -1391,7 +1403,7 @@ static Value parse_type(void) {
         if (n < 2) error("선택지 유형은 \"a\"|\"b\"처럼 둘 이상 적어야 합니다");
         t = STR_V(str_new(b.p ? b.p : "", b.len));
         free(b.p);
-    } else if (match(T_IDENT) || match(T_FN)) {
+    } else if (match(T_TYPE) || match(T_FN) || match(T_IDENT)) {
         const char *s = P.prev.type == T_FN ? "fn" : P.prev.start;
         int n = P.prev.type == T_FN ? 2 : P.prev.len;
         if (!is_prim_type(s, n))
@@ -1629,7 +1641,7 @@ static void index_(bool can_assign) {
 
 /* m.이름 은 m["이름"] 과 같다 */
 static void dot(bool can_assign) {
-    consume(T_IDENT, "'.' 뒤에 이름이 필요합니다");
+    if (!match_key()) error_cur("'.' 뒤에 이름이 필요합니다");
     emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
     finish_index(can_assign);
 }
@@ -1652,8 +1664,7 @@ static void map_lit(bool ca) {
     (void)ca;
     int n = 0;
     while (!check(T_RBRACE) && !check(T_EOF)) {
-        if (check(T_IDENT)) {
-            advance();
+        if (match_key()) {
             emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
         } else {
             expression();
@@ -1824,6 +1835,12 @@ static void print_call(bool ca) {
     op8(OP_PRINT, n);
 }
 
+/* 유형 이름이 식 자리에 나온 경우 */
+static void type_misuse(bool ca) {
+    (void)ca;
+    error("유형 이름(int, number, string, bool, any, list, map)은 예약어라서 변수나 값으로 쓸 수 없습니다");
+}
+
 /* agent는 선언에만 쓴다. 식 자리에 나오면 ask로 쓰라고 알려 준다 */
 static void agent_misuse(bool ca) {
     (void)ca;
@@ -1853,6 +1870,7 @@ static Rule rules[] = {
     [T_IDENT]    = {variable, NULL,   PR_NONE},
     [T_ASK]      = {agent_call, NULL, PR_NONE},
     [T_PRINT]    = {print_call, NULL, PR_NONE},
+    [T_TYPE]     = {type_misuse, NULL, PR_NONE},
     [T_AGENT]    = {agent_misuse, NULL, PR_NONE},
     [T_STRING]   = {string,   NULL,   PR_NONE},
     [T_NUMBER]   = {number,   NULL,   PR_NONE},
@@ -1949,7 +1967,7 @@ static void while_stmt(void) {
  * for x in 리스트/맵/문자열 { }   (맵은 키, 문자열은 글자 하나씩) */
 static void for_stmt(void) {
     begin_scope();
-    consume(T_IDENT, "반복 변수 이름이 필요합니다");
+    consume_name("반복 변수 이름이 필요합니다");
     Token var = P.prev;
     consume(T_IN, "'in'이 필요합니다");
     expression();
@@ -2056,7 +2074,7 @@ static void statement(void) {
 }
 
 static void let_decl(void) {
-    consume(T_IDENT, "변수 이름이 필요합니다");
+    consume_name("변수 이름이 필요합니다");
     Token name = P.prev;
     Value ty = UNDEF_V;
     if (match(T_COLON)) ty = parse_type();
@@ -2142,7 +2160,7 @@ static void agent_option(Agent *a) {
 
 static void agent_decl(void) {
     if (!agents_open) error("agent 선언은 파일 맨 위에, 다른 문장보다 앞에 있어야 합니다");
-    consume(T_IDENT, "에이전트 이름이 필요합니다");
+    consume_name("에이전트 이름이 필요합니다");
     Token name = P.prev, kind = P.prev;
     if (match(T_EQ)) {
         consume(T_IDENT, "'=' 뒤에 에이전트 종류가 필요합니다 (" AGENT_KIND_NAMES ")");
@@ -2183,7 +2201,7 @@ static void agent_decl(void) {
 
 static void fn_decl(void) {
     if (C->enclosing || C->depth > 0) error("함수는 파일의 최상위에서만 선언할 수 있습니다");
-    consume(T_IDENT, "함수 이름이 필요합니다");
+    consume_name("함수 이름이 필요합니다");
     Token name = P.prev;
     int g = global_slot(name.start, name.len);
 
@@ -2194,7 +2212,7 @@ static void fn_decl(void) {
     if (!check(T_RPAREN)) {
         do {
             if (++C->fn->arity > 255) error_cur("매개변수가 너무 많습니다");
-            consume(T_IDENT, "매개변수 이름이 필요합니다");
+            consume_name("매개변수 이름이 필요합니다");
             Token pn = P.prev;
             Value pt = UNDEF_V;
             if (match(T_COLON)) pt = parse_type();
