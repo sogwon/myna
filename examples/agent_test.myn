@@ -20,7 +20,7 @@ print(ask(모의) -> [string] /* 과일 이름 몇 개 */)
 let 사람 = ask(모의) -> {이름: string, 나이: int, 취미: [string], 성향: "내향"|"외향", 별명: string?} /*
   가상의 인물 하나
 */
-print(사람, 사람.이름, type(사람.나이))
+print(사람, 사람["이름"], type(사람["나이"]))
 print(ask(모의) -> [[number]] /* 행렬 */)
 
 # 여러 줄, 값 넣기, 글자 그대로 쓰기

@@ -101,8 +101,9 @@ fn 요약(글: string) -> {제목: string, 핵심: [string]} {
 - 호출은 반드시 괄호를 붙입니다: `print(값, ...)`, `ask()`, `f(x)`. `print x`나 괄호 없는 `ask`는 컴파일 오류입니다.
 - `agent`, `ask`, `let`, `free`, `fn`, `if/else`, `while`, `for x in 범위/리스트/맵/문자열`, `break`, `continue`
 - 리스트 `[1, 2]`, 맵 `{이름: "값"}`, 클로저 없는 일급 함수
+- 맵의 값은 `m["이름"]`이나 `m[키변수]`로 읽고 씁니다. `m.이름` 표기는 없습니다.
 - 선택적 유형 표기: `int number string bool any list map fn`, `[T]`, `{키: T}`, `"a"|"b"`, `T?`. 적은 곳만 실행 중에 검사합니다.
-- 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다. 맵의 키나 `.` 뒤의 필드 이름으로도 그대로 쓸 수 없으며, 그런 키는 `{"list": [1]}`, `결과["list"]`처럼 따옴표로 적습니다.
+- 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다. 맵을 만들 때의 키 이름으로도 그대로 쓸 수 없으며, 그런 키는 `{"list": [1]}`처럼 따옴표로 적습니다.
 - 내장 함수: `print len push pop remove keys values str num type join split input to_json from_json gc` 등
 
 ## 변수 해제

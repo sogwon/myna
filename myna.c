@@ -29,6 +29,7 @@
  *       let n = ask(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
  *   - free 이름: 변수를 명시적으로 해제한다 (값은 다음 GC 때 회수)
  *   - 호출은 반드시 괄호를 붙인다: print(값, ...), ask(), ask(이름)
+ *   - 맵의 값은 m["이름"], m[키변수]로만 읽고 쓴다 (m.이름 표기는 없앰)
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -1646,11 +1647,11 @@ static void index_(bool can_assign) {
 }
 
 /* m.이름 은 m["이름"] 과 같다 */
+/* m.이름 표기는 없다. 맵의 값은 m["이름"]이나 m[키변수]로만 읽고 쓴다 */
 static void dot(bool can_assign) {
-    if (reserved_key()) return;
-    consume(T_IDENT, "'.' 뒤에 이름이 필요합니다");
-    emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
-    finish_index(can_assign);
+    (void)can_assign;
+    error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[\"이름\"] 또는 m[키변수] 형태로 적으세요");
+    if (check(T_IDENT) || check(T_TYPE)) advance();     /* 오류가 이어지지 않게 이름은 넘긴다 */
 }
 
 static void list_lit(bool ca) {
