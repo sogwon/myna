@@ -3128,9 +3128,9 @@ static bool n_len(int argc, Value *a, Value *out) {
  *   m.remove(키)        키로 키:값 삭제.  m.remove([키, ...])는 여러 개 삭제. 없는 키와
  *                       키가 될 수 없는 값(nil 등)은 그냥 넘어간다
  *   m.add(맵)           맵을 추가 (같은 키는 뒤 맵의 값)
- *   m.sort()            키로 정렬한 새 맵
- *   m.sort_by_value()   값으로 정렬한 새 맵
- * push, add, set, remove는 바꾼 리스트/맵을 돌려주므로 이어 쓸 수 있다: m.set("a", 1).remove("b")
+ *   m.sort()            키로 정렬
+ *   m.sort_by_value()   값으로 정렬
+ * shift, pop을 뺀 나머지는 바꾼 리스트/맵을 돌려주므로 이어 쓸 수 있다: m.set("a", 1).remove("b")
  * 인자 개수는 컴파일할 때 검사한다. a[0]이 점 앞의 대상이다 */
 static bool n_push(int argc, Value *a, Value *out) {
     (void)argc;
@@ -3199,13 +3199,15 @@ static bool n_remove(int argc, Value *a, Value *out) {
     return true;
 }
 
-/* 정렬 순서: 불리언(false, true) < 숫자(작은 것부터) < 문자열(글자 순). 그 밖의 값은 정렬할 수 없다 */
-static int sort_rank(Value v) { return v.t == V_BOOL ? 0 : v.t == V_NUM ? 1 : v.t == V_STR ? 2 : -1; }
+/* 정렬 순서: 불리언(false, true) < 숫자(작은 것부터) < 문자열(글자 순) < 그 밖의 값.
+ * 그 밖의 값(nil, 리스트, 맵, 함수)은 맨 뒤에 원래 순서대로 모인다 */
+static int sort_rank(Value v) { return v.t == V_BOOL ? 0 : v.t == V_NUM ? 1 : v.t == V_STR ? 2 : 3; }
 static int sort_cmp(Value x, Value y) {
     int rx = sort_rank(x), ry = sort_rank(y);
     if (rx != ry) return rx < ry ? -1 : 1;
     if (x.t == V_BOOL) return (int)x.as.b - (int)y.as.b;
     if (x.t == V_NUM) return x.as.n < y.as.n ? -1 : x.as.n > y.as.n ? 1 : 0;
+    if (x.t != V_STR) return 0;                     /* nil, 리스트, 맵, 함수: 서로 순서를 따지지 않는다 */
     int n = x.as.s->len < y.as.s->len ? x.as.s->len : y.as.s->len;
     int c = memcmp(x.as.s->chars, y.as.s->chars, n);
     return c ? c : x.as.s->len - y.as.s->len;
@@ -3225,26 +3227,22 @@ static void sort_entries(Entry *es, Entry *tmp, int n, bool by_val) {
     while (j < n) tmp[k++] = es[j++];
     memcpy(es, tmp, sizeof(Entry) * n);
 }
+/* 맵을 그 자리에서 정렬하고 그 맵을 돌려준다 */
 static bool sort_map(const char *fname, Value v, bool by_val, Value *out) {
     if (v.t != V_MAP) return nerr("%s(): 맵에만 쓸 수 있습니다", fname);
-    Map *src = v.as.m;
-    int n = 0;
-    Entry *es = malloc(sizeof(Entry) * (src->live + 1) * 2);
+    Map *m = v.as.m;
+    *out = v;
+    if (m->live < 2) return true;
+    Entry *es = malloc(sizeof(Entry) * m->live * 2);
     if (!es) return nerr("%s(): 메모리가 부족합니다", fname);
-    for (int i = 0; i < src->count; i++) {
-        if (src->entries[i].key.t == V_UNDEF) continue;
-        if (by_val && sort_rank(src->entries[i].val) < 0) {
-            const char *tn = value_type_name(src->entries[i].val);
-            free(es);
-            return nerr("%s(): %s 값은 정렬할 수 없습니다 (숫자, 문자열, 불리언만 됩니다)", fname, tn);
-        }
-        es[n++] = src->entries[i];
-    }
+    int n = 0;
+    for (int i = 0; i < m->count; i++)
+        if (m->entries[i].key.t != V_UNDEF) es[n++] = m->entries[i];
     sort_entries(es, es + n, n, by_val);
-    Map *m = map_new();                             /* 원래 맵은 스택에 있으므로 값들은 GC로부터 안전 */
-    for (int i = 0; i < n; i++) map_set(m, es[i].key, es[i].val);
+    memcpy(m->entries, es, sizeof(Entry) * n);      /* 지운 칸 없이 앞에서부터 다시 채우고 */
+    m->count = n;
     free(es);
-    *out = MAP_V(m);
+    map_rebuild(m);                                 /* 칸 번호가 바뀌었으니 index를 다시 만든다 */
     return true;
 }
 static bool n_sort(int argc, Value *a, Value *out) { (void)argc; return sort_map("sort", a[0], false, out); }
