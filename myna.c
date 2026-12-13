@@ -21,7 +21,7 @@
  *
  * v0.3에서 추가된 것:
  *   - 선택적 유형 표기: let 나이: int = 29,  fn f(a: [string]) -> {이름: string} { }
- *     유형: int number string bool any list map fn, [T], {키: T}, "a"|"b", T?
+ *     유형: int number string bool any list map fn, [T], {키: T}, ["a", "b"](이 중 하나), T?
  *     유형을 적은 변수·매개변수·반환값은 실행 중에 검사한다 (적지 않으면 예전과 같음)
  *   - AI 에이전트: 파일 맨 위에서 agent로 선언하고, ask와 프롬프트 블록으로 부른다
  *       agent claude                            처음 선언한 에이전트가 기본값
@@ -862,7 +862,7 @@ static inline bool fast_type_check(int tag, Value v, Value spec) {
     }
 }
 
-/* 유형을 사람이 읽는 글자로: [string], {이름: string, 나이: int?}, "a"|"b" */
+/* 유형을 사람이 읽는 글자로: [string], {이름: string, 나이: int?}, ["a", "b"] */
 static void type_to_str(Buf *b, Value spec) {
     if (spec.t == V_STR) {
         const char *s = spec.as.s->chars;
@@ -870,12 +870,13 @@ static void type_to_str(Buf *b, Value spec) {
         if (!memchr(s, '|', n)) { buf_add(b, s, n); return; }
         for (int i = 0, start = 0; i <= n; i++) {
             if (i < n && s[i] != '|') continue;
-            if (start) buf_add(b, "|", 1);
+            buf_add(b, start ? ", " : "[", start ? 2 : 1);
             buf_add(b, "\"", 1);
             buf_add(b, s + start, i - start);
             buf_add(b, "\"", 1);
             start = i + 1;
         }
+        buf_add(b, "]", 1);
         return;
     }
     if (spec.t == V_LIST) {
@@ -919,7 +920,7 @@ static const char *type_schema(Buf *b, Value spec, int depth) {
                 int x = start, z = i;
                 while (x < z && s[x] == ' ') x++;
                 while (z > x && s[z - 1] == ' ') z--;
-                if (z == x) return "선택지(\"a\"|\"b\") 중에 빈 항목이 있습니다";
+                if (z == x) return "선택지([\"a\", \"b\"]) 중에 빈 항목이 있습니다";
                 if (!first) buf_add(b, ",", 1);
                 first = false;
                 buf_json_str(b, s + x, z - x);
@@ -1457,15 +1458,34 @@ static int resolve_local(Token *name) {
 }
 
 /* ---------- 유형 표기 ----------
- * int number string bool any list map fn,  [T],  {키: T},  "a"|"b",  T?   */
+ * int number string bool any list map fn,  [T],  {키: T},  ["a", "b"](이 중 하나),  T?   */
 static Value parse_type(void) {
     Value t;
     if (match(T_LBRACKET)) {
-        Value inner = parse_type();
-        consume(T_RBRACKET, "리스트 유형 끝에 ']'가 필요합니다");
-        List *l = list_new();
-        list_push(l, inner);
-        t = LIST_V(l);
+        if (check(T_STRING)) {
+            /* ["a", "b", ...]: 이 문자열들 중 하나 (선택지). 안에서는 "a|b" 한 문자열로 다룬다 */
+            Buf b = {0};
+            int n = 0;
+            do {
+                if (check(T_RBRACKET)) break;
+                consume(T_STRING, "선택지 리스트 안에는 문자열만 적을 수 있습니다");
+                if (P.panic) break;
+                no_interp();
+                if (memchr(P.prev.start + 1, '|', P.prev.len - 2)) error("선택지 문자열에는 '|' 글자를 쓸 수 없습니다");
+                if (n++) buf_add(&b, "|", 1);
+                buf_add(&b, P.prev.start + 1, P.prev.len - 2);
+            } while (match(T_COMMA));
+            consume(T_RBRACKET, "선택지 리스트 끝에 ']'가 필요합니다");
+            if (n < 2 && !P.panic) error("선택지는 [\"a\", \"b\"]처럼 둘 이상 적어야 합니다");
+            t = STR_V(str_new(b.p ? b.p : "", b.len));
+            free(b.p);
+        } else {
+            Value inner = parse_type();
+            consume(T_RBRACKET, "리스트 유형 끝에 ']'가 필요합니다");
+            List *l = list_new();
+            list_push(l, inner);
+            t = LIST_V(l);
+        }
     } else if (match(T_LBRACE)) {
         Map *m = map_new();
         while (!check(T_RBRACE) && !check(T_EOF)) {
@@ -1491,26 +1511,16 @@ static Value parse_type(void) {
         consume(T_RBRACE, "맵 유형 끝에 '}'가 필요합니다");
         if (m->live == 0) error("맵 유형에는 키를 하나 이상 적어야 합니다 (아무 맵이나 받으려면 map)");
         t = MAP_V(m);
-    } else if (match(T_STRING)) {
-        no_interp();
-        Buf b = {0};
-        int n = 1;
-        buf_add(&b, P.prev.start + 1, P.prev.len - 2);
-        while (match(T_PIPE)) {
-            consume(T_STRING, "'|' 뒤에는 선택지 문자열이 필요합니다");
-            no_interp();
-            buf_add(&b, "|", 1);
-            buf_add(&b, P.prev.start + 1, P.prev.len - 2);
-            n++;
-        }
-        if (n < 2) error("선택지 유형은 \"a\"|\"b\"처럼 둘 이상 적어야 합니다");
-        t = STR_V(str_new(b.p ? b.p : "", b.len));
-        free(b.p);
+    } else if (check(T_STRING)) {
+        error_cur("\"a\"|\"b\" 표기는 쓸 수 없습니다. 선택지는 리스트로 적으세요: [\"a\", \"b\"]");
+        advance();
+        while (match(T_PIPE)) { if (check(T_STRING)) advance(); }
+        return STR_V(str_new("any", 3));
     } else if (match(T_TYPE) || match(T_FN) || match(T_IDENT)) {
         const char *s = P.prev.type == T_FN ? "fn" : P.prev.start;
         int n = P.prev.type == T_FN ? 2 : P.prev.len;
         if (!is_prim_type(s, n))
-            error("알 수 없는 유형입니다 (int, number, string, bool, any, list, map, fn, [T], {키: T}, \"a\"|\"b\", T?)");
+            error("알 수 없는 유형입니다 (int, number, string, bool, any, list, map, fn, [T], {키: T}, [\"a\", \"b\"], T?)");
         t = STR_V(str_new(s, n));
     } else {
         error_cur("유형이 필요합니다");

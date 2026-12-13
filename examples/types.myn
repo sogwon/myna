@@ -5,7 +5,7 @@ let 나이: int = 29
 let 이름: string = "민지"
 let 별명: string? = nil                 # ? 는 nil도 허용
 let 점수들: [number] = [90, 85.5, 77]
-let 상태: "대기"|"진행"|"완료" = "대기"
+let 상태: ["대기", "진행", "완료"] = "대기"
 
 fn 평균(xs: [number]) -> number {
   let 합 = 0
