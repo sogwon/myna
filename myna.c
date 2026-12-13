@@ -27,6 +27,7 @@
  *       agent claude                            처음 선언한 에이전트가 기본값
  *       agent 검토자 = codex {model: "..."}
  *       let n = ask(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
+ *   - free 이름: 변수를 명시적으로 해제한다 (값은 다음 GC 때 회수)
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -115,6 +116,7 @@ static int nfns, cfns;
 /* 전역 변수: 이름은 컴파일할 때 번호로 바뀌고, 실행 중에는 gvals 배열만 쓴다 */
 static char **gnames;
 static Value *gvals;
+static unsigned char *gfreed;  /* free로 해제한 전역 변수인지 (오류 메시지를 구분하려고 둔다) */
 static Value *gtypes;       /* 전역 변수의 유형 (컴파일 시점에만 사용, 없으면 V_UNDEF) */
 static int nglobals, cglobals;
 
@@ -996,7 +998,7 @@ enum { F_NONE, F_U8, F_CONST, F_GLOBAL, F_FWD, F_BACK, F_U8FWD, F_U8BACK, F_COUN
     X(OP_POP, F_NONE) X(OP_POPN, F_U8) X(OP_DUP2, F_NONE)                                 \
     X(OP_GET_LOCAL, F_U8) X(OP_SET_LOCAL, F_U8) X(OP_SET_LOCAL_POP, F_U8)                 \
     X(OP_GET_GLOBAL, F_GLOBAL) X(OP_SET_GLOBAL, F_GLOBAL) X(OP_SET_GLOBAL_POP, F_GLOBAL)  \
-    X(OP_DEF_GLOBAL, F_GLOBAL)                                                            \
+    X(OP_DEF_GLOBAL, F_GLOBAL) X(OP_FREE_GLOBAL, F_GLOBAL)                                                            \
     X(OP_ADD, F_NONE) X(OP_SUB, F_NONE) X(OP_MUL, F_NONE) X(OP_DIV, F_NONE)               \
     X(OP_MOD, F_NONE) X(OP_NEG, F_NONE) X(OP_NOT, F_NONE)                                 \
     X(OP_EQ, F_NONE) X(OP_NE, F_NONE) X(OP_LT, F_NONE) X(OP_LE, F_NONE)                   \
@@ -1064,10 +1066,12 @@ static int global_slot(const char *s, int len) {
         gnames = xrealloc(gnames, cglobals * sizeof(char *));
         gvals = xrealloc(gvals, cglobals * sizeof(Value));
         gtypes = xrealloc(gtypes, cglobals * sizeof(Value));
+        gfreed = xrealloc(gfreed, cglobals);
     }
     gnames[nglobals] = xstrndup(s, len);
     gvals[nglobals] = UNDEF_V;
     gtypes[nglobals] = UNDEF_V;
+    gfreed[nglobals] = 0;
     return nglobals++;
 }
 
@@ -1081,7 +1085,7 @@ typedef enum {
     T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ,
     T_EQ, T_EQEQ, T_BANGEQ, T_LT, T_LE, T_GT, T_GE,
     T_IDENT, T_STRING, T_NUMBER,
-    T_AGENT, T_AND, T_ASK, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_IF, T_IN, T_LET,
+    T_AGENT, T_AND, T_ASK, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_FREE, T_IF, T_IN, T_LET,
     T_NIL, T_NOT, T_OR, T_PRINT, T_RETURN, T_TRUE, T_WHILE,
     T_ERROR, T_EOF
 } TType;
@@ -1117,7 +1121,7 @@ static void skip_ws(void) {
 static TType keyword(const char *s, int n) {
     static const struct { const char *k; TType t; } kw[] = {
         {"agent", T_AGENT}, {"and", T_AND}, {"ask", T_ASK}, {"break", T_BREAK}, {"continue", T_CONTINUE}, {"else", T_ELSE},
-        {"false", T_FALSE}, {"fn", T_FN}, {"for", T_FOR}, {"if", T_IF}, {"in", T_IN},
+        {"false", T_FALSE}, {"fn", T_FN}, {"for", T_FOR}, {"free", T_FREE}, {"if", T_IF}, {"in", T_IN},
         {"let", T_LET}, {"nil", T_NIL}, {"not", T_NOT}, {"or", T_OR}, {"print", T_PRINT},
         {"return", T_RETURN}, {"true", T_TRUE}, {"while", T_WHILE},
     };
@@ -1189,7 +1193,7 @@ static Token lex(void) {
 typedef struct { Token cur, prev; bool had_error, panic; } Parser;
 static Parser P;
 
-typedef struct { Token name; int depth; Value type; } Local;   /* type: 없으면 V_UNDEF */
+typedef struct { Token name; int depth; Value type; bool freed; } Local;   /* type: 없으면 V_UNDEF, freed: free로 해제함 */
 
 /* 반복문 하나의 정보: break/continue 점프를 모았다가 나중에 위치를 채운다 */
 typedef struct Loop {
@@ -1306,7 +1310,7 @@ static void compiler_init(Compiler *c, const char *name, int len) {
     c->loop = NULL;
     c->ret_type = UNDEF_V;
     /* 0번 칸은 호출된 함수 자신이 차지한다 (이름 없음 → 참조 불가) */
-    c->locals[c->nlocals++] = (Local){{T_IDENT, "", 0, 0}, 0, UNDEF_V};
+    c->locals[c->nlocals++] = (Local){{T_IDENT, "", 0, 0}, 0, UNDEF_V, false};
     C = c;
 }
 static void emit_return_check(void);
@@ -1334,14 +1338,17 @@ static void end_scope(void) {
 }
 static void add_local_typed(Token name, Value type) {
     if (C->nlocals == 256) { error("한 함수 안의 지역 변수가 너무 많습니다"); return; }
-    C->locals[C->nlocals++] = (Local){name, C->depth, type};
+    C->locals[C->nlocals++] = (Local){name, C->depth, type, false};
 }
 static void add_local(Token name) { add_local_typed(name, UNDEF_V); }
 static Token synthetic(const char *s) { return (Token){T_IDENT, s, (int)strlen(s), P.prev.line}; }
 static int resolve_local(Token *name) {
     for (int i = C->nlocals - 1; i >= 0; i--) {
         Local *l = &C->locals[i];
-        if (l->name.len == name->len && memcmp(l->name.start, name->start, name->len) == 0) return i;
+        if (l->name.len == name->len && memcmp(l->name.start, name->start, name->len) == 0) {
+            if (l->freed) error_at(name, "free로 해제한 변수입니다. 다시 쓰려면 let으로 새로 선언하세요");
+            return i;
+        }
     }
     return -1;
 }
@@ -1993,11 +2000,38 @@ static void expr_stmt(void) {
     }
 }
 
+/* free 이름[, 이름...]
+ * 변수와 값의 연결을 끊는다. 그 값을 가리키는 곳이 더 없으면 다음 GC 때 메모리가 회수된다.
+ *   지역 변수: 선언한 블록 안에서만 해제할 수 있고, 그 뒤에 쓰면 컴파일 오류
+ *   전역 변수: 어디서든 해제할 수 있고, 그 뒤에 쓰면 실행 오류 */
+static void free_stmt(void) {
+    do {
+        consume(T_IDENT, "free 뒤에는 변수 이름이 와야 합니다");
+        if (P.panic) return;
+        Token name = P.prev;
+        int slot = resolve_local(&name);
+        if (P.panic) return;
+        if (slot >= 0) {
+            Local *l = &C->locals[slot];
+            if (l->depth != C->depth) {
+                error_at(&name, "지역 변수는 선언한 블록 안에서만 해제할 수 있습니다 (안쪽 블록에서는 해제할 수 없습니다)");
+                return;
+            }
+            op(OP_NIL);
+            op8(OP_SET_LOCAL_POP, slot);
+            l->freed = true;
+        } else {
+            op16(OP_FREE_GLOBAL, global_slot(name.start, name.len));
+        }
+    } while (match(T_COMMA));
+}
+
 static void statement(void) {
     if (match(T_PRINT))         print_stmt();
     else if (match(T_IF))       if_stmt();
     else if (match(T_WHILE))    while_stmt();
     else if (match(T_FOR))      for_stmt();
+    else if (match(T_FREE))     free_stmt();
     else if (match(T_RETURN))   return_stmt();
     else if (match(T_BREAK))    break_stmt(true);
     else if (match(T_CONTINUE)) break_stmt(false);
@@ -2175,7 +2209,7 @@ static void synchronize(void) {
     P.panic = false;
     while (!check(T_EOF)) {
         switch (P.cur.type) {
-        case T_FN: case T_LET: case T_IF: case T_WHILE: case T_FOR: case T_AGENT: case T_ASK:
+        case T_FN: case T_LET: case T_IF: case T_WHILE: case T_FOR: case T_AGENT: case T_ASK: case T_FREE:
         case T_RETURN: case T_PRINT: case T_BREAK: case T_CONTINUE:
             return;
         default:
@@ -2381,23 +2415,33 @@ static bool run(Fn *script) {
 
     CASE(OP_GET_GLOBAL) {
         uint16_t g = READ16();
-        if (G[g].t == V_UNDEF) ERR("정의되지 않은 변수 '%s'", gnames[g]);
+        if (G[g].t == V_UNDEF) ERR(gfreed[g] ? "free로 해제한 변수 '%s'" : "정의되지 않은 변수 '%s'", gnames[g]);
         PUSH(G[g]);
         NEXT();
     }
     CASE(OP_SET_GLOBAL) {
         uint16_t g = READ16();
-        if (G[g].t == V_UNDEF) ERR("정의되지 않은 변수 '%s' (먼저 let으로 선언하세요)", gnames[g]);
+        if (G[g].t == V_UNDEF) ERR(gfreed[g] ? "free로 해제한 변수 '%s' (다시 쓰려면 let으로 새로 선언하세요)"
+                                             : "정의되지 않은 변수 '%s' (먼저 let으로 선언하세요)", gnames[g]);
         G[g] = TOP(0);
         NEXT();
     }
     CASE(OP_SET_GLOBAL_POP) {
         uint16_t g = READ16();
-        if (G[g].t == V_UNDEF) ERR("정의되지 않은 변수 '%s' (먼저 let으로 선언하세요)", gnames[g]);
+        if (G[g].t == V_UNDEF) ERR(gfreed[g] ? "free로 해제한 변수 '%s' (다시 쓰려면 let으로 새로 선언하세요)"
+                                             : "정의되지 않은 변수 '%s' (먼저 let으로 선언하세요)", gnames[g]);
         G[g] = POP();
         NEXT();
     }
-    CASE(OP_DEF_GLOBAL) { uint16_t g = READ16(); G[g] = POP(); NEXT(); }
+    CASE(OP_DEF_GLOBAL) { uint16_t g = READ16(); G[g] = POP(); gfreed[g] = 0; NEXT(); }
+    CASE(OP_FREE_GLOBAL) {
+        uint16_t g = READ16();
+        if (G[g].t == V_UNDEF) ERR(gfreed[g] ? "이미 free로 해제한 변수 '%s'" : "정의되지 않은 변수 '%s'", gnames[g]);
+        if (G[g].t == V_FN || G[g].t == V_NATIVE) ERR("함수 '%s'는 해제할 수 없습니다", gnames[g]);
+        G[g] = UNDEF_V;
+        gfreed[g] = 1;
+        NEXT();
+    }
 
     CASE(OP_ADD) {
         Value a = TOP(1), b = TOP(0);
