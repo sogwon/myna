@@ -1,5 +1,6 @@
 /*
  * Myna 1.0 — 작고 빠른 바이트코드 인터프리터 언어 (C 구현)
+ * Copyright (c) 2026 Sogwon Choé. MIT 라이선스 (LICENSE 파일 참고)
  *
  * 빌드:  cc -O2 -o myna myna.c -lm
  * 실행:  ./myna 파일.myn
