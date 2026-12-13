@@ -31,6 +31,7 @@
  *   - 호출은 반드시 괄호를 붙인다: print(값, ...), ask(), ask(이름)
  *   - 맵의 값은 m["이름"], m[키변수]로만 읽고 쓴다 (m.이름 표기는 없앰)
  *   - 문자열 안의 ${식}은 그 자리에 식의 값을 넣는다: "합: ${x}"
+ *   - 맵의 키는 따옴표 없이 적는다: {이름: 값}. 변수의 값을 키로 쓰려면 {${변수}: 값}
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -1088,6 +1089,7 @@ typedef enum {
     T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ,
     T_EQ, T_EQEQ, T_BANGEQ, T_LT, T_LE, T_GT, T_GE,
     T_IDENT, T_STRING, T_NUMBER,
+    T_INTERP,               /* ${  (맵의 키 자리에서 식을 연다) */
     T_TYPE,                 /* 유형 이름: int number string bool any list map */
     T_AGENT, T_AND, T_ASK, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_FREE, T_IF, T_IN, T_LET,
     T_NIL, T_NOT, T_OR, T_PRINT, T_RETURN, T_TRUE, T_WHILE,
@@ -1207,6 +1209,9 @@ static Token lex(void) {
     case '!':
         if (lmatch('=')) return make(T_BANGEQ);
         return err_tok("'!' 대신 'not'을 쓰세요");
+    case '$':
+        if (lmatch('{')) return make(T_INTERP);
+        return err_tok("'$'는 ${식} 형태로만 씁니다");
     case '"':
         if (!lex_string_rest()) return err_tok("문자열이 닫히지 않았습니다");
         return make(T_STRING);
@@ -1279,12 +1284,19 @@ static void consume_name(const char *m) {
     if (check(T_TYPE)) error_cur("유형 이름(int, number, string, bool, any, list, map)은 예약어라서 이름으로 쓸 수 없습니다");
     else consume(T_IDENT, m);
 }
-/* 맵의 키나 '.' 뒤의 필드 이름 자리에 유형 이름이 왔으면 오류를 내고 true.
- * 예약어는 이 자리에서도 이름으로 쓸 수 없다. 그런 키는 따옴표로 적는다 */
-static bool reserved_key(void) {
-    if (!check(T_TYPE)) return false;
-    error_cur("유형 이름은 예약어라서 키 이름으로 그대로 쓸 수 없습니다. {\"list\": 값}, m[\"list\"]처럼 따옴표로 적으세요");
-    return true;
+static char *unescape(Token t, int *len);
+/* 맵의 키 자리에 쓸 수 없는 것이 왔으면 오류를 내고 true.
+ * 키는 따옴표 없이 이름으로 적고({이름: 값}), 변수의 값이나 이름으로 적을 수 없는 키는 ${식}으로 적는다 */
+static bool bad_key(void) {
+    if (check(T_STRING)) {
+        error_cur("맵의 키에는 따옴표를 쓰지 않습니다. {이름: 값}으로 적고, 변수의 값을 키로 쓰려면 {${변수}: 값}으로 적으세요");
+        return true;
+    }
+    if (check(T_TYPE)) {
+        error_cur("유형 이름은 예약어라서 키 이름으로 그대로 쓸 수 없습니다. {${\"list\"}: 값}처럼 ${ } 안에 문자열로 적으세요");
+        return true;
+    }
+    return false;
 }
 
 static Chunk *chunk(void) { return &C->fn->chunk; }
@@ -1416,9 +1428,18 @@ static Value parse_type(void) {
         Map *m = map_new();
         while (!check(T_RBRACE) && !check(T_EOF)) {
             Str *k;
-            if (reserved_key()) break;
+            if (bad_key()) break;
             if (match(T_IDENT)) k = str_new(P.prev.start, P.prev.len);
-            else if (match(T_STRING)) { no_interp(); k = str_new(P.prev.start + 1, P.prev.len - 2); }
+            else if (match(T_INTERP)) {                      /* ${"글자"}: 이름으로 적을 수 없는 키 */
+                consume(T_STRING, "유형 표기의 ${ } 안에는 문자열 하나만 쓸 수 있습니다 (예: ${\"list\"})");
+                if (P.panic) break;
+                no_interp();
+                int kl;
+                char *kb = unescape(P.prev, &kl);
+                k = str_new(kb, kl);
+                free(kb);
+                consume(T_RBRACE, "${ }는 '}'로 닫아야 합니다");
+            }
             else { error_cur("맵 유형의 키 이름이 필요합니다"); break; }
             consume(T_COLON, "맵 유형의 키 뒤에 ':'가 필요합니다");
             map_set(m, STR_V(k), parse_type());
@@ -1739,16 +1760,20 @@ static void list_lit(bool ca) {
     op16(OP_LIST, n);
 }
 
-/* {이름: 값, "문자열": 값, (식): 값} — 맨 이름은 문자열 키가 된다 */
+/* {이름: 값, ${식}: 값} — 맨 이름은 그 글자가 키가 되고, ${식}은 식의 값이 키가 된다 */
 static void map_lit(bool ca) {
     (void)ca;
     int n = 0;
     while (!check(T_RBRACE) && !check(T_EOF)) {
-        if (reserved_key()) break;
-        if (match(T_IDENT)) {
+        if (bad_key()) break;
+        if (match(T_IDENT)) {                                /* 이름: 글자 그대로가 키 */
             emit_const(STR_V(str_new(P.prev.start, P.prev.len)));
-        } else {
+        } else if (match(T_INTERP)) {                        /* ${식}: 식의 값이 키 */
             expression();
+            consume(T_RBRACE, "${식}은 '}'로 닫아야 합니다");
+        } else {
+            error_cur("맵의 키는 이름({이름: 값}) 또는 ${식}({${변수}: 값})으로 적습니다");
+            break;
         }
         consume(T_COLON, "맵의 키 뒤에 ':'가 필요합니다");
         expression();
@@ -2264,7 +2289,8 @@ static void agent_decl(void) {
     if (check(T_LBRACE) && P.cur.line == P.prev.line) {      /* 옵션 */
         advance();
         while (!check(T_RBRACE) && !check(T_EOF)) {
-            if (!match(T_IDENT) && !match(T_STRING)) { error_cur("옵션 이름이 필요합니다"); break; }
+            if (check(T_STRING)) { error_cur("옵션 이름에는 따옴표를 쓰지 않습니다 (예: {model: \"...\"})"); break; }
+            if (!match(T_IDENT)) { error_cur("옵션 이름이 필요합니다"); break; }
             agent_option(&a);
             if (P.panic || !match(T_COMMA)) break;
         }
