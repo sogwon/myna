@@ -9,6 +9,13 @@ full = argv[-1]
 segs = full.split("\n\n")
 prompt = segs[1] if segs[0].startswith("[System]") and len(segs) > 1 else segs[0]   # the system option arrives at the front
 
+# "SLEEP <seconds> <rest>": answer <rest> after a delay (for testing async ask)
+if prompt and prompt.startswith("SLEEP "):
+    import time
+    _, secs, prompt = prompt.split(" ", 2)
+    time.sleep(float(secs))
+    full = full.replace("SLEEP " + secs + " ", "", 1)
+
 def gen(s):
     if "enum" in s: return s["enum"][0]
     if "anyOf" in s: return gen(s["anyOf"][0])

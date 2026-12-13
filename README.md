@@ -75,6 +75,7 @@ Runtime error: ...
 | `log(value, ...)` | The values on one line. Not shown on screen, recorded in the log only |
 | Prompt sent to an agent | `[ask] agent-name: prompt` — only the first 100 characters, followed by `…` if longer (newlines become spaces) |
 | Result returned by an agent | `[answer] agent-name: result` (in full) |
+| `async ask` | The same two lines with a serial number, since the lines of different asks interleave: `[ask #3] agent-name: prompt` when it starts, `[answer #3] agent-name: result` when it is waited for |
 
 - Each run starts with `# script-file-name` and `(yyyy-mm-dd hh:mm:ss start)` and ends with `(yyyy-mm-dd hh:mm:ss end)`, with blank lines in between. The end line is written even when the run ends with an error.
 - You set the log file with `--log path` at launch. If you do not, it is the script name with `.myn` replaced by `.log` (`a.myn` → `a.log`).
@@ -140,12 +141,43 @@ fn summarize(text: string) -> {title: string, points: [string]} {
 }
 ```
 
+### Running several agents at once
+
+An agent call can take seconds or minutes. Put `async` in front of `ask` to start the agent and carry on without waiting, so several agents work at the same time.
+
+```myna
+let a = async ask(reviewer) -> [string] /* Review file A */
+let b = async ask(coder) -> int /* Count the tests */
+await(a, b)                      # wait here until both have answered
+print(len(a), b + 1)             # a and b are ordinary values from here on
+```
+
+- `async ask(...)` returns right away with a pending value. Only the agent processes run at the same time; the script itself still runs one line at a time.
+- `await(value, ...)` waits for every pending value among its arguments, including those inside lists and maps.
+- Using a pending value where the actual value is needed (arithmetic, comparison, `print`, a built-in function or method, `if`, an index) waits for it on the spot, so a forgotten `await` never gives a wrong result. `await` is the place where you choose to wait for several at once.
+- Storing a pending value does not wait: assigning it to a variable, putting it in a list or map, passing it to your own function, and returning it all leave it pending. `xs.push(...)`, `xs.pop()` and `xs.shift()` move it without waiting too; every other built-in function and method waits (`len(xs)` waits only if `xs` itself is pending).
+- For a number of asks that is not known in advance, collect the pending values in a list and await the list:
+
+  ```myna
+  let answers = []
+  for file in files { answers.push(async ask() /* Summarize ${file} */) }
+  await(answers)
+  ```
+
+- Reusing a variable is a plain assignment: `a = async ask() /* ... */`. If the earlier ask is still running and nothing else refers to it, its agent is stopped when the GC frees it.
+- If the agent fails or the answer does not match `-> type`, the runtime error is raised where the value is waited for, with the same message as `ask`.
+- A type annotation on a variable or parameter lets a pending value through; the answer is checked against the ask's own `-> type` when it arrives.
+- At most 8 agents run at once. A further `async ask` waits until one of them finishes.
+- Agents that are still running when the script ends are stopped.
+- Two agents changing files in the same folder at the same time can overwrite each other's work. Use `async` for work that only reads, or give each agent its own folder with `dir`.
+
 ### Trying it without installing anything
 
 Test with a mock Claude Code (`test/mock_claude.py`) and a mock CLI that answers on standard output (`test/mock_cli.py`).
 
 ```sh
 ./myna examples/agent_test.myn
+./myna examples/async_test.myn   # several asks at the same time
 ```
 
 ## Language summary
@@ -154,7 +186,7 @@ If you are new, work through the [guide](docs/guide.md) in order. The complete r
 
 - One statement per line with no semicolons, `{ }` blocks, Korean identifiers
 - Calls always take parentheses: `print(value, ...)`, `ask()`, `f(x)`. `print x` or `ask` without parentheses is a compile error.
-- `agent`, `ask`, `let`, `free`, `fn`, `if/else`, `while`, `for x in range/list/map/string`, `break`, `continue`
+- `agent`, `ask`, `async`, `let`, `free`, `fn`, `if/else`, `while`, `for x in range/list/map/string`, `break`, `continue`
 - Lists and maps do not use the `+` and `-` operators; they are changed only through the methods below. `==` and `!=` compare the contents of lists and maps (key order does not matter for maps).
 - Strings are written in double quotes, and `${expr}` inserts the value of the expression at that spot: `"sum: ${x + 1}"`, `"name: ${m["name"]}"`. Write a literal `${` as `\$`.
 - Lists `[1, 2]`, maps `{"name": "value"}`, first-class functions without closures
@@ -166,7 +198,7 @@ If you are new, work through the [guide](docs/guide.md) in order. The complete r
 - A list of string literals such as `["a", "b"]` is the type "one of these strings". It needs at least two entries, and it is told apart from `[T]` (a list of T) by whether strings appear inside. There is no `"a"|"b"` notation.
 - The type names `int number string bool any list map` are reserved words, so they cannot be used as variable or function names.
 - Text that matches a reserved word cannot be used as a map key. `{"list": 1}` and `m["free"] = 1` are both errors, and it is also an error when `from_json` or an agent's answer contains such a key.
-- Built-in functions: `print len type split input args log sleep to_json from_json gc`, and more
+- Built-in functions: `print len type split input args log sleep await to_json from_json gc`, and more
 - List and map methods: called only in the form `target.name(args)` (calling `push(xs, 1)` is an error. `keys` and `values` have been removed)
 
   | Call | What it does | Returns |

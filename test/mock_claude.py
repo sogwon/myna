@@ -30,6 +30,12 @@ def gen(s):
     if t == "object": return {k: gen(v) for k, v in s["properties"].items()}
     return None
 
+# "SLEEP <seconds> <rest>": answer <rest> after a delay (for testing async ask)
+if prompt and prompt.startswith("SLEEP "):
+    import time
+    _, secs, prompt = prompt.split(" ", 2)
+    time.sleep(float(secs))
+
 out = {"type": "result", "subtype": "success", "is_error": False, "session_id": "mock"}
 if prompt == "ERROR":
     out.update(is_error=True, result="mock error: authentication required")

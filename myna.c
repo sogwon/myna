@@ -32,6 +32,7 @@
  *       agent claude                            the first declared agent is the default
  *       agent reviewer = codex {model: "..."}
  *       let n = ask(reviewer) -> int  followed by a comment-shaped prompt block (${expr} allowed inside)
+ *       let p = async ask() ...       starts the agent without waiting; await(p, ...) or using p waits for it
  *   - free name: explicitly releases a variable (its value is reclaimed at the next GC)
  *   - calls always take parentheses: print(value, ...), ask(), ask(name)
  *   - inside brackets and as map keys, any expression works: m["name"], m[var], xs[i + 1], {"name": value, var: value}
@@ -57,14 +58,15 @@
 #include <time.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 /* ============================================================
  * 0. Values and objects
  * ============================================================ */
-typedef enum { V_NIL, V_BOOL, V_NUM, V_STR, V_LIST, V_MAP, V_FN, V_NATIVE, V_UNDEF } VType;
-typedef enum { O_STR, O_LIST, O_MAP } OType;
+typedef enum { V_NIL, V_BOOL, V_NUM, V_STR, V_LIST, V_MAP, V_FN, V_NATIVE, V_UNDEF, V_TASK } VType;
+typedef enum { O_STR, O_LIST, O_MAP, O_TASK } OType;
 
 /* Common header of GC-managed objects. Every object hangs on the objects linked list. */
 typedef struct Obj { struct Obj *next; uint8_t type; bool marked; } Obj;
@@ -73,13 +75,14 @@ typedef struct Str Str;
 typedef struct List List;
 typedef struct Map Map;
 typedef struct Fn Fn;
+typedef struct Task Task;
 typedef struct Value Value;
 /* Built-in function: on success stores the result in *out and returns true; on failure leaves a message via nerr() and returns false */
 typedef bool (*NativeFn)(int argc, Value *args, Value *out);
 
 struct Value {
     VType t;
-    union { bool b; double n; Obj *o; Str *s; List *l; Map *m; Fn *f; NativeFn nat; } as;
+    union { bool b; double n; Obj *o; Str *s; List *l; Map *m; Fn *f; NativeFn nat; Task *task; } as;
 };
 
 struct Str  { Obj obj; int len; uint32_t hash; char chars[]; };
@@ -90,6 +93,22 @@ typedef struct { Value key, val; } Entry;
  * A deleted slot has its key marked V_UNDEF and is cleaned up when the table is rebuilt. */
 struct Map  { Obj obj; int count, cap, live, icap; Entry *entries; int32_t *index; };
 
+/* A pending async ask: the agent process runs while the script carries on.
+ * Using the value waits for the process and turns the value into the result. */
+enum { TASK_RUNNING, TASK_EXITED, TASK_DONE, TASK_FAILED };
+struct Task {
+    Obj obj;
+    uint8_t state;
+    bool text_mode;
+    int id, agent;              /* serial number shown in the log; index into agents[] */
+    pid_t pid;
+    int outfd, errfd;           /* temp files that collect the process's stdout and stderr */
+    int status;                 /* exit code, once the process has exited */
+    char *exe;                  /* program name, for error messages */
+    char *err;                  /* the error message, if the ask failed */
+    Value spec, result;         /* result type; the result once it has arrived */
+};
+
 #define NIL_V       ((Value){V_NIL,    {.n = 0}})
 #define UNDEF_V     ((Value){V_UNDEF,  {.n = 0}})
 #define BOOL_V(x)   ((Value){V_BOOL,   {.b = (x)}})
@@ -99,7 +118,8 @@ struct Map  { Obj obj; int count, cap, live, icap; Entry *entries; int32_t *inde
 #define MAP_V(x)    ((Value){V_MAP,    {.m = (x)}})
 #define FN_V(x)     ((Value){V_FN,     {.f = (x)}})
 #define NATIVE_V(x) ((Value){V_NATIVE, {.nat = (x)}})
-#define IS_OBJ(v)   ((v).t == V_STR || (v).t == V_LIST || (v).t == V_MAP)
+#define TASK_V(x)   ((Value){V_TASK,   {.task = (x)}})
+#define IS_OBJ(v)   ((v).t == V_STR || (v).t == V_LIST || (v).t == V_MAP || (v).t == V_TASK)
 
 static void *xrealloc(void *p, size_t n) {
     p = realloc(p, n);
@@ -257,6 +277,7 @@ static bool values_equal_d(Value a, Value b, int depth) {
     }
     case V_FN:     return a.as.f == b.as.f;
     case V_NATIVE: return a.as.nat == b.as.nat;
+    case V_TASK:   return a.as.task == b.as.task;
     default:       return false;
     }
 }
@@ -272,7 +293,7 @@ static bool reserved_key_value(Value k) {
     Str *s = k.as.s;
     /* Quick filter: reserved words are 2-8 lowercase ASCII letters, and each first letter fixes the possible lengths (bit n = length n) */
     static const uint16_t lens[26] = {
-        ['a' - 'a'] = 1 << 3 | 1 << 5,          /* and any ask agent */
+        ['a' - 'a'] = 1 << 3 | 1 << 5,          /* and any ask agent async */
         ['b' - 'a'] = 1 << 4 | 1 << 5,          /* bool break */
         ['c' - 'a'] = 1 << 8,                   /* continue */
         ['e' - 'a'] = 1 << 4,                   /* else */
@@ -398,6 +419,8 @@ static void mark_obj(Obj *o) {
 }
 static void mark_value(Value v) { if (IS_OBJ(v)) mark_obj(v.as.o); }
 
+static void task_dispose(Task *t);
+
 static void free_obj(Obj *o) {
     switch (o->type) {
     case O_STR: mem(o, sizeof(Str) + ((Str *)o)->len + 1, 0); break;
@@ -414,6 +437,10 @@ static void free_obj(Obj *o) {
         mem(m, sizeof(Map), 0);
         break;
     }
+    case O_TASK:
+        task_dispose((Task *)o);                /* stops the agent if it is still running */
+        mem(o, sizeof(Task), 0);
+        break;
     }
 }
 
@@ -437,6 +464,10 @@ static void collect(void) {
                 mark_value(m->entries[i].key);
                 mark_value(m->entries[i].val);
             }
+        } else if (o->type == O_TASK) {
+            Task *t = (Task *)o;
+            mark_value(t->spec);
+            mark_value(t->result);
         }
     }
 
@@ -512,6 +543,10 @@ static void buf_value(Buf *b, Value v, bool quote, int depth) {
     }
     case V_FN:     buf_str(b, "<fn "); buf_str(b, v.as.f->name); buf_str(b, ">"); break;
     case V_NATIVE: buf_str(b, "<native fn>"); break;
+    case V_TASK:                                /* the VM waits before a value is used, so this is rarely seen */
+        if (v.as.task->state == TASK_DONE) buf_value(b, v.as.task->result, quote, depth);
+        else buf_str(b, "<pending>");
+        break;
     default:       buf_str(b, "<undefined>"); break;
     }
 }
@@ -862,7 +897,7 @@ static bool json_decode(const char *s, int n, Value *out, const char **err) {
  *   {key: T, ...}     a map with these keys
  * ============================================================ */
 static const char *value_type_name(Value v) {
-    static const char *names[] = {"nil", "bool", "number", "string", "list", "map", "function", "function", "undefined"};
+    static const char *names[] = {"nil", "bool", "number", "string", "list", "map", "function", "function", "undefined", "pending"};
     return names[v.t];
 }
 
@@ -1125,6 +1160,7 @@ static int nagents;
 
 /* Built-in function invoked by ask calls (defined below) */
 static bool n_agent(int argc, Value *a, Value *out);
+static bool n_agent_async(int argc, Value *a, Value *out);
 static bool n_string(int argc, Value *a, Value *out);
 static bool n_number(int argc, Value *a, Value *out);
 static bool n_int(int argc, Value *a, Value *out);
@@ -1238,7 +1274,7 @@ typedef enum {
     T_IDENT, T_STRING, T_NUMBER,
     T_INTERP,               /* ${  (not used outside strings; for a helpful error) */
     T_TYPE,                 /* type names: int number string bool any list map */
-    T_AGENT, T_AND, T_ASK, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_FREE, T_IF, T_IN, T_LET,
+    T_AGENT, T_AND, T_ASK, T_ASYNC, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_FREE, T_IF, T_IN, T_LET,
     T_NIL, T_NOT, T_OR, T_PRINT, T_RETURN, T_TRUE, T_WHILE,
     T_ERROR, T_EOF
 } TType;
@@ -1273,7 +1309,7 @@ static void skip_ws(void) {
 
 static TType keyword(const char *s, int n) {
     static const struct { const char *k; TType t; } kw[] = {
-        {"agent", T_AGENT}, {"and", T_AND}, {"ask", T_ASK}, {"break", T_BREAK}, {"continue", T_CONTINUE}, {"else", T_ELSE},
+        {"agent", T_AGENT}, {"and", T_AND}, {"ask", T_ASK}, {"async", T_ASYNC}, {"break", T_BREAK}, {"continue", T_CONTINUE}, {"else", T_ELSE},
         {"false", T_FALSE}, {"fn", T_FN}, {"for", T_FOR}, {"free", T_FREE}, {"if", T_IF}, {"in", T_IN},
         {"let", T_LET}, {"nil", T_NIL}, {"not", T_NOT}, {"or", T_OR}, {"print", T_PRINT},
         {"return", T_RETURN}, {"true", T_TRUE}, {"while", T_WHILE},
@@ -2097,8 +2133,7 @@ static int prompt_body(void) {
     return 2 * n - 1;                           /* n texts + the n-1 expressions between them */
 }
 
-static void agent_call(bool ca) {
-    (void)ca;
+static void ask_call(NativeFn fn) {
     int idx = 0;
     if (!check(T_LPAREN)) {
         error("ask must be written with parentheses:  ask() or ask(name)");
@@ -2129,11 +2164,22 @@ static void agent_call(bool ca) {
         error_cur("expected a prompt block:  ask(name) -> type /* prompt */");
         return;
     }
-    emit_const(NATIVE_V(n_agent));
+    emit_const(NATIVE_V(fn));
     emit_const(NUM_V(idx));
     if (ty.t == V_NIL) op(OP_NIL); else emit_const(ty);
     int nparts = prompt_body();
     op8(OP_CALL, 2 + nparts);
+}
+static void agent_call(bool ca) { (void)ca; ask_call(n_agent); }
+
+/* async ask(...): starts the agent and carries on. The result is waited for when the value is used, or at await(...) */
+static void async_call(bool ca) {
+    (void)ca;
+    if (!match(T_ASK)) {
+        error_cur("async must be followed by an ask call:  async ask(name) -> type /* prompt */");
+        return;
+    }
+    ask_call(n_agent_async);
 }
 
 /* print(value, ...): prints the values on one line separated by spaces. The result is nil.
@@ -2204,6 +2250,7 @@ static Rule rules[] = {
     [T_NOT]      = {unary,    NULL,   PR_NONE},
     [T_IDENT]    = {variable, NULL,   PR_NONE},
     [T_ASK]      = {agent_call, NULL, PR_NONE},
+    [T_ASYNC]    = {async_call, NULL, PR_NONE},
     [T_PRINT]    = {print_call, NULL, PR_NONE},
     [T_TYPE]     = {type_call, NULL, PR_NONE},
     [T_AGENT]    = {agent_misuse, NULL, PR_NONE},
@@ -2734,6 +2781,11 @@ static void type_error(Value what, Value type, Value got) {
     free(vb.p);
 }
 
+/* async ask support (defined with the built-in functions below) */
+static int tasks_alive, nrunning;
+static bool tasks_dirty;
+static int force_operands(uint8_t op, const uint8_t *ip, Value *sp, Value *slots);
+
 static bool run(Fn *script) {
     Value *sp = stack;
     Value *G = gvals;
@@ -2778,13 +2830,45 @@ static bool run(Fn *script) {
 #define X(o, f) &&L_##o,
     static void *dispatch[] = { OPCODES(X) };
 #undef X
+#define X(o, f) &&L_PENDING,
+    static void *dispatch_pending[] = { OPCODES(X) };   /* used while async asks exist: every instruction goes to L_PENDING first */
+#undef X
+    void **disp = dispatch;
 #define CASE(o) L_##o:
-#define NEXT()  goto *dispatch[*ip++]
+#define NEXT()  goto *disp[*ip++]
+#define TASKS_STARTED() do { if (tasks_alive) disp = dispatch_pending; } while (0)
     NEXT();
+    L_PENDING: {
+        uint8_t o = ip[-1];
+        if (tasks_alive) {
+            fr->ip = ip;
+            SYNC();
+            /* once every agent has finished and its result has been taken, free the tasks to get back to full speed */
+            if (tasks_dirty && nrunning == 0 && !gc_manual) { tasks_dirty = false; collect(); }
+        }
+        if (tasks_alive == 0) { disp = dispatch; goto *dispatch[o]; }
+        int r = force_operands(o, ip, sp, slots);
+        if (r == 0) ERR("%s", nerr_msg);
+        if (r == 2) { ip += o == OP_CHECK ? 5 : 6; NEXT(); }
+        goto *dispatch[o];
+    }
 #else
 #define CASE(o) case o:
 #define NEXT()  break
-    for (;;) switch (*ip++) {
+#define TASKS_STARTED() ((void)0)
+    for (;;) {
+        if (tasks_alive) {
+            uint8_t o = *ip;
+            fr->ip = ip + 1;
+            SYNC();
+            if (tasks_dirty && nrunning == 0 && !gc_manual) { tasks_dirty = false; collect(); }
+            if (tasks_alive) {
+                int r = force_operands(o, ip + 1, sp, slots);
+                if (r == 0) { ip++; ERR("%s", nerr_msg); }
+                if (r == 2) { ip += o == OP_CHECK ? 6 : 7; continue; }
+            }
+        }
+        switch (*ip++) {
 #endif
 
     CASE(OP_CONST)     PUSH(K[READ16()]); NEXT();
@@ -3082,6 +3166,7 @@ static bool run(Fn *script) {
             if (!callee.as.nat(argc, sp - argc, &r)) ERR("%s", nerr_msg);
             sp -= argc + 1;
             PUSH(r);
+            TASKS_STARTED();
         } else {
             ERR("only functions can be called");
         }
@@ -3137,6 +3222,7 @@ static bool run(Fn *script) {
     }
 
 #if !(defined(__GNUC__) || defined(__clang__))
+        }
     }
 #endif
     return true;
@@ -3630,43 +3716,40 @@ static void read_all(int fd, Buf *b) {
     }
 }
 
-/* Runs a program without a shell and collects its stdout/stderr. Returns an error message on failure */
-static const char *spawn_capture(char **argv, const char *dir, const char *in, int inlen,
-                                 Buf *out, Buf *errb, int *status) {
-    char inpath[] = "/tmp/myna-in-XXXXXX", errpath[] = "/tmp/myna-err-XXXXXX";
-    int infd = -1, errfd, pfd[2];
-    if (in) {                                   /* content for stdin goes through a temp file (avoids blocking) */
-        infd = mkstemp(inpath);
-        if (infd < 0) return "cannot create a temporary file";
-        unlink(inpath);
-        for (int done = 0; done < inlen;) {
-            ssize_t w = write(infd, in + done, inlen - done);
-            if (w < 0 && errno == EINTR) continue;
-            if (w <= 0) { close(infd); return "cannot write to the temporary file"; }
-            done += (int)w;
-        }
-        lseek(infd, 0, SEEK_SET);
-    }
-    errfd = mkstemp(errpath);
-    if (errfd < 0) { if (infd >= 0) close(infd); return "cannot create a temporary file"; }
-    unlink(errpath);
-    if (pipe(pfd) != 0) { close(errfd); if (infd >= 0) close(infd); return "cannot create a pipe"; }
+/* A started program. Its stdout and stderr go to unlinked temp files rather than pipes,
+ * so it never blocks on a full pipe while the script is busy with something else. */
+typedef struct { pid_t pid; int outfd, errfd; } Proc;
 
+static int temp_fd(void) {
+    char path[] = "/tmp/myna-XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) return -1;
+    unlink(path);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);             /* other programs started later must not inherit it */
+    return fd;
+}
+
+/* Starts a program without a shell. Returns an error message on failure */
+static const char *spawn_start(char **argv, const char *dir, Proc *p) {
+    int outfd = temp_fd(), errfd = temp_fd();
+    if (outfd < 0 || errfd < 0) {
+        if (outfd >= 0) close(outfd);
+        if (errfd >= 0) close(errfd);
+        return "cannot create a temporary file";
+    }
     fflush(stdout);
     fflush(stderr);
     pid_t pid = fork();
     if (pid < 0) {
-        close(pfd[0]); close(pfd[1]); close(errfd);
-        if (infd >= 0) close(infd);
+        close(outfd);
+        close(errfd);
         return "cannot create a process";
     }
     if (pid == 0) {                             /* child */
-        int fd0 = infd >= 0 ? infd : open("/dev/null", O_RDONLY);
+        int fd0 = open("/dev/null", O_RDONLY);
         if (fd0 >= 0) dup2(fd0, 0);
-        dup2(pfd[1], 1);
+        dup2(outfd, 1);
         dup2(errfd, 2);
-        close(pfd[0]);
-        close(pfd[1]);
         if (dir && chdir(dir) != 0) {
             fprintf(stderr, "cannot change to the working directory: %s\n", dir);
             _exit(126);
@@ -3675,17 +3758,25 @@ static const char *spawn_capture(char **argv, const char *dir, const char *in, i
         fprintf(stderr, "cannot run: %s (%s)\n", argv[0], strerror(errno));
         _exit(127);
     }
-    close(pfd[1]);
-    read_all(pfd[0], out);
-    close(pfd[0]);
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-    *status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
-    lseek(errfd, 0, SEEK_SET);
-    read_all(errfd, errb);
-    close(errfd);
-    if (infd >= 0) close(infd);
+    p->pid = pid;
+    p->outfd = outfd;
+    p->errfd = errfd;
     return NULL;
+}
+
+static int exit_code(int st) {
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+}
+
+/* Reads what a finished program wrote, and closes its files */
+static void spawn_collect(Proc *p, Buf *out, Buf *errb) {
+    lseek(p->outfd, 0, SEEK_SET);
+    read_all(p->outfd, out);
+    close(p->outfd);
+    lseek(p->errfd, 0, SEEK_SET);
+    read_all(p->errfd, errb);
+    close(p->errfd);
+    p->outfd = p->errfd = -1;
 }
 
 /* Checks the result of a typed call. v is {"value": result} or the result itself */
@@ -3752,45 +3843,62 @@ static void trim_end(Buf *b) {
     while (b->len && strchr(" \t\r\n", b->p[b->len - 1])) b->p[--b->len] = '\0';
 }
 
-/* ----- Claude Code: the result comes back as JSON, and the type is passed with --json-schema ----- */
-static bool agent_claude(const Agent *ag, Buf *prompt, Value spec, bool text_mode, const char *schema, Value *out) {
-    bool ok = false;
-    Buf so = {0}, se = {0};
+/* Builds the command line of an agent call and starts the program. *exe receives a copy of the program name.
+ * Claude Code takes the type with --json-schema. The other CLIs have no such option, so the type is announced
+ * as JSON Schema at the end of the prompt, and the system option is prepended to the prompt. */
+static const char *agent_start(const Agent *ag, Buf *prompt, bool text_mode, const char *schema, Proc *p, char **exe) {
+    Buf full = {0};
     Args args = {0};
     char *exe_abs = NULL;
 
     agent_args(ag, &args, &exe_abs);
-    args_add(&args, "-p");
-    args_add(&args, "--output-format");
-    args_add(&args, "json");
-    args_add(&args, "--no-session-persistence");
-    if (!text_mode) { args_add(&args, "--json-schema"); args_add(&args, schema); }
-    if (ag->bare) args_add(&args, "--bare");
-    if (ag->tools && *ag->tools) { args_add(&args, "--allowedTools"); args_add(&args, ag->tools); }
-    if (ag->system)     { args_add(&args, "--append-system-prompt"); args_add(&args, ag->system); }
-    if (ag->permission) { args_add(&args, "--permission-mode"); args_add(&args, ag->permission); }
-    agent_args_end(ag, &args, prompt->p);
+    if (ag->kind->claude) {
+        args_add(&args, "-p");
+        args_add(&args, "--output-format");
+        args_add(&args, "json");
+        args_add(&args, "--no-session-persistence");
+        if (!text_mode) { args_add(&args, "--json-schema"); args_add(&args, schema); }
+        if (ag->bare) args_add(&args, "--bare");
+        if (ag->tools && *ag->tools) { args_add(&args, "--allowedTools"); args_add(&args, ag->tools); }
+        if (ag->system)     { args_add(&args, "--append-system-prompt"); args_add(&args, ag->system); }
+        if (ag->permission) { args_add(&args, "--permission-mode"); args_add(&args, ag->permission); }
+        agent_args_end(ag, &args, prompt->p);
+    } else {
+        if (ag->system) { buf_str(&full, ag->system); buf_str(&full, "\n\n"); }
+        buf_add(&full, prompt->p, prompt->len);
+        if (!text_mode) {
+            buf_str(&full, "\n\nAnswer with only a single JSON object that conforms to the JSON Schema below. "
+                           "Do not add explanations or code fences.\nJSON Schema: ");
+            buf_str(&full, schema);
+        }
+        agent_args_end(ag, &args, full.p);
+    }
 
-    int status = 0;
-    const char *e = spawn_capture(args.v, ag->dir, NULL, 0, &so, &se, &status);
-    if (e) { nerr("%s", e); goto done; }
+    const char *e = spawn_start(args.v, ag->dir, p);
+    *exe = xstrndup(args.v[0], (int)strlen(args.v[0]));
+    free(full.p);
+    free(args.v);
+    free(exe_abs);
+    return e;
+}
 
+/* ----- Claude Code: the result comes back as JSON ----- */
+static bool agent_finish_claude(const char *exe, Buf *so, Buf *se, int status, Value spec, bool text_mode, Value *out) {
+    bool ok = false;
     Value res;
     const char *je;
     json_allow_reserved = true;
-    bool decoded = so.len > 0 && json_decode(so.p, so.len, &res, &je);
+    bool decoded = so->len > 0 && json_decode(so->p, so->len, &res, &je);
     json_allow_reserved = false;
     if (!decoded) {
-        trim_end(&se);
-        trim_end(&so);
+        trim_end(se);
+        trim_end(so);
         if (status == 127 || status == 126)
-            nerr("%.300s — check that Claude Code is installed and that the cmd option is correct", se.len ? se.p : args.v[0]);
-        else
-            nerr("Claude Code produced unrecognized output (exit code %d): %.300s",
-                 status, se.len ? se.p : (so.p ? so.p : ""));
-        goto done;
+            return nerr("%.300s — check that Claude Code is installed and that the cmd option is correct", se->len ? se->p : exe);
+        return nerr("Claude Code produced unrecognized output (exit code %d): %.300s",
+                    status, se->len ? se->p : (so->p ? so->p : ""));
     }
-    if (res.t != V_MAP) { nerr("Claude Code's output format is not what was expected"); goto done; }
+    if (res.t != V_MAP) return nerr("Claude Code's output format is not what was expected");
     tmp_push(res);                              /* protect it, since objects may be created below */
 
     Value is_err = NIL_V, result = NIL_V, structured;
@@ -3798,7 +3906,7 @@ static bool agent_claude(const Agent *ag, Buf *prompt, Value spec, bool text_mod
     map_get_cstr(res.as.m, "result", &result);
     if ((is_err.t == V_BOOL && is_err.as.b) || status != 0) {
         nerr("Claude Code error: %.600s",
-             result.t == V_STR ? result.as.s->chars : (se.len ? se.p : "unknown error"));
+             result.t == V_STR ? result.as.s->chars : (se->len ? se->p : "unknown error"));
     } else if (text_mode) {
         if (result.t != V_STR) nerr("the answer is empty");
         else { *out = result; ok = true; }
@@ -3809,12 +3917,6 @@ static bool agent_claude(const Agent *ag, Buf *prompt, Value spec, bool text_mod
         ok = agent_typed(structured, spec, out);
     }
     tmp_pop();
-
-done:
-    free(so.p);
-    free(se.p);
-    free(args.v);
-    free(exe_abs);
     return ok;
 }
 
@@ -3833,60 +3935,47 @@ static bool agent_parse_json(const char *s, int n, Value *out) {
     return ok;
 }
 
-/* ----- Other CLIs (codex, gemini, cli): stdout is the answer -----
- * The type is announced as JSON Schema at the end of the prompt, and JSON is extracted from the returned text.
- * There is no separate way to pass the system option, so it is prepended to the prompt. */
-static bool agent_cli(const Agent *ag, Buf *prompt, Value spec, bool text_mode, const char *schema, Value *out) {
-    bool ok = false;
-    Buf full = {0}, so = {0}, se = {0};
-    Args args = {0};
-    char *exe_abs = NULL;
-
-    if (ag->system) { buf_str(&full, ag->system); buf_str(&full, "\n\n"); }
-    buf_add(&full, prompt->p, prompt->len);
-    if (!text_mode) {
-        buf_str(&full, "\n\nAnswer with only a single JSON object that conforms to the JSON Schema below. "
-                       "Do not add explanations or code fences.\nJSON Schema: ");
-        buf_str(&full, schema);
+/* ----- Other CLIs (codex, gemini, cli): stdout is the answer, and JSON is extracted from the returned text ----- */
+static bool agent_finish_cli(const char *exe, Buf *so, Buf *se, int status, Value spec, bool text_mode, Value *out) {
+    trim_end(se);
+    trim_end(so);
+    if (status == 127 || status == 126)
+        return nerr("%.300s — check that the program is installed and that the cmd option is correct", se->len ? se->p : exe);
+    if (status != 0)
+        return nerr("%.100s failed (exit code %d): %.500s", exe, status, se->len ? se->p : (so->p ? so->p : ""));
+    if (so->len == 0)
+        return nerr("the answer is empty%s%.500s", se->len ? ": " : "", se->len ? se->p : "");
+    if (text_mode) {
+        *out = STR_V(str_new(so->p, so->len));
+        return true;
     }
-    agent_args(ag, &args, &exe_abs);
-    agent_args_end(ag, &args, full.p);
+    Value v;
+    if (!agent_parse_json(so->p, so->len, &v))
+        return nerr("the agent did not answer in the specified format (JSON). Answer received: %.400s", so->p);
+    return agent_typed(v, spec, out);
+}
 
-    int status = 0;
-    const char *e = spawn_capture(args.v, ag->dir, NULL, 0, &so, &se, &status);
-    if (e) { nerr("%s", e); goto done; }
-    trim_end(&se);
-    trim_end(&so);
-    if (status == 127 || status == 126) {
-        nerr("%.300s — check that the program is installed and that the cmd option is correct", se.len ? se.p : args.v[0]);
-    } else if (status != 0) {
-        nerr("%.100s failed (exit code %d): %.500s", args.v[0], status, se.len ? se.p : (so.p ? so.p : ""));
-    } else if (so.len == 0) {
-        nerr("the answer is empty%s%.500s", se.len ? ": " : "", se.len ? se.p : "");
-    } else if (text_mode) {
-        *out = STR_V(str_new(so.p, so.len));
-        ok = true;
-    } else {
-        Value v;
-        if (!agent_parse_json(so.p, so.len, &v))
-            nerr("the agent did not answer in the specified format (JSON). Answer received: %.400s", so.p);
-        else
-            ok = agent_typed(v, spec, out);
-    }
-
-done:
-    free(full.p);
+/* Reads the output of an agent that has exited and turns it into the result value */
+static bool agent_finish(const Agent *ag, const char *exe, Proc *p, int status, Value spec, bool text_mode, Value *out) {
+    Buf so = {0}, se = {0};
+    spawn_collect(p, &so, &se);
+    bool ok = ag->kind->claude ? agent_finish_claude(exe, &so, &se, status, spec, text_mode, out)
+                               : agent_finish_cli(exe, &so, &se, status, spec, text_mode, out);
     free(so.p);
     free(se.p);
-    free(args.v);
-    free(exe_abs);
     return ok;
 }
 
-static bool n_agent(int argc, Value *a, Value *out) {
+static bool ask_text_mode(Value spec) {
+    return spec.t == V_NIL || (spec.t == V_STR && strcmp(spec.as.s->chars, "string") == 0);
+}
+
+/* First half of an ask, shared by ask and async ask: builds the prompt, records it in the log, and starts the agent.
+ * a is (agent number, type, prompt pieces...). tag is the log tag of the prompt line */
+static bool ask_begin(int argc, Value *a, const char *tag, Proc *p, char **exe) {
     const Agent *ag = &agents[(int)a[0].as.n];
     Value spec = a[1];
-    bool text_mode = spec.t == V_NIL || (spec.t == V_STR && strcmp(spec.as.s->chars, "string") == 0);
+    bool text_mode = ask_text_mode(spec);
     bool ok = false;
     Buf prompt = {0}, schema = {0};
 
@@ -3925,28 +4014,312 @@ static bool n_agent(int argc, Value *a, Value *out) {
             chars++;
         }
         if (i < prompt.len) buf_str(&l, "…");
-        log_line("ask", l.p, l.len, true);
+        log_line(tag, l.p, l.len, true);
         free(l.p);
     }
-    ok = ag->kind->claude ? agent_claude(ag, &prompt, spec, text_mode, schema.p, out)
-                          : agent_cli(ag, &prompt, spec, text_mode, schema.p, out);
-    if (ok) {                                   /* log: the result returned (errors are recorded as [error]) */
-        Buf l = {0};
-        buf_str(&l, ag->name);
-        buf_str(&l, ": ");
-        buf_value(&l, *out, false, 0);
-        log_line("answer", l.p, l.len, true);
-        free(l.p);
+    {
+        const char *e = agent_start(ag, &prompt, text_mode, schema.p, p, exe);
+        if (e) nerr("%s", e); else ok = true;
     }
 done:
-    if (!ok) {                                  /* prefix which agent the error came from */
-        char msg[sizeof nerr_msg];
-        snprintf(msg, sizeof msg, "%s", nerr_msg);
-        snprintf(nerr_msg, sizeof nerr_msg, "ask(%s): %s", ag->name, msg);
-    }
     free(prompt.p);
     free(schema.p);
     return ok;
+}
+
+/* log: the result returned (errors are recorded as [error]) */
+static void ask_log_answer(const Agent *ag, const char *tag, Value v) {
+    Buf l = {0};
+    buf_str(&l, ag->name);
+    buf_str(&l, ": ");
+    buf_value(&l, v, false, 0);
+    log_line(tag, l.p, l.len, true);
+    free(l.p);
+}
+
+/* prefix which agent the error came from */
+static void ask_error_prefix(const Agent *ag) {
+    char msg[sizeof nerr_msg];
+    snprintf(msg, sizeof msg, "%s", nerr_msg);
+    snprintf(nerr_msg, sizeof nerr_msg, "ask(%s): %s", ag->name, msg);
+}
+
+static bool n_agent(int argc, Value *a, Value *out) {
+    const Agent *ag = &agents[(int)a[0].as.n];
+    Proc p;
+    char *exe = NULL;
+    bool ok = ask_begin(argc, a, "ask", &p, &exe);
+    if (ok) {
+        int st = 0;
+        while (waitpid(p.pid, &st, 0) < 0 && errno == EINTR) {}
+        ok = agent_finish(ag, exe, &p, exit_code(st), a[1], ask_text_mode(a[1]), out);
+        if (ok) ask_log_answer(ag, "answer", *out);
+    }
+    if (!ok) ask_error_prefix(ag);
+    free(exe);
+    return ok;
+}
+
+/* ---------- async ask ----------
+ * async ask(...) starts the agent and returns a pending value (a Task) right away, so several agents can run
+ * at the same time. Only the agent processes run concurrently; the script itself still runs one line at a time.
+ * A pending value can be stored in a variable, put in a list or map, and passed to a function without waiting.
+ * Anything that needs the actual value (arithmetic, comparison, print, built-in functions, ...) first waits for
+ * the agent and continues with the result. await(a, b, list) waits for several at once.
+ * A pending value that nothing refers to any more has its agent stopped when the GC frees it. */
+#define TASKS_MAX 8                             /* agents running at once; a further async ask waits for one to finish */
+static Task *running[TASKS_MAX];
+static int nrunning;
+static int tasks_alive;                         /* Task objects not yet freed. While nonzero the VM checks operands */
+static bool tasks_dirty;                        /* a pending value in a variable or collection was replaced by its result */
+static int task_serial;
+
+static void task_exited(Task *t, int st) {
+    t->status = exit_code(st);
+    t->state = TASK_EXITED;
+    for (int i = 0; i < nrunning; i++)
+        if (running[i] == t) { running[i] = running[--nrunning]; break; }
+}
+
+/* Blocks until one of the running agents exits. Returns false if there is nothing to wait for */
+static bool task_reap_any(void) {
+    for (;;) {
+        int st = 0;
+        pid_t pid = waitpid(-1, &st, 0);
+        if (pid < 0) { if (errno == EINTR) continue; return false; }
+        for (int i = 0; i < nrunning; i++)
+            if (running[i]->pid == pid) { task_exited(running[i], st); return true; }
+    }
+}
+
+/* Waits for an async ask and makes its result available. On failure leaves the message via nerr() */
+static bool task_wait(Task *t) {
+    if (t->state == TASK_DONE) return true;
+    if (t->state == TASK_FAILED) return nerr("%s", t->err);
+    if (t->state == TASK_RUNNING) {
+        int st = 0;
+        while (waitpid(t->pid, &st, 0) < 0 && errno == EINTR) {}
+        task_exited(t, st);
+    }
+    const Agent *ag = &agents[t->agent];
+    Proc p = {t->pid, t->outfd, t->errfd};
+    Value out = NIL_V;
+    tmp_push(TASK_V(t));                        /* keep the task alive while its result is being built */
+    bool ok = agent_finish(ag, t->exe, &p, t->status, t->spec, t->text_mode, &out);
+    t->outfd = t->errfd = -1;
+    if (ok) {
+        char tag[32];
+        t->result = out;
+        t->state = TASK_DONE;
+        snprintf(tag, sizeof tag, "answer #%d", t->id);
+        ask_log_answer(ag, tag, out);
+    } else {
+        ask_error_prefix(ag);
+        t->err = xstrndup(nerr_msg, (int)strlen(nerr_msg));
+        t->state = TASK_FAILED;
+    }
+    tmp_pop();
+    return ok;
+}
+
+/* Stops the agent of a task nobody will wait for: asks it to end, and forces it after two seconds */
+static void task_stop(Task *t) {
+    if (t->state == TASK_RUNNING) {
+        int st = 0;
+        pid_t r = 0;
+        kill(t->pid, SIGTERM);
+        for (int i = 0; i < 100 && (r = waitpid(t->pid, &st, WNOHANG)) == 0; i++) usleep(20000);
+        if (r == 0) {
+            kill(t->pid, SIGKILL);
+            while (waitpid(t->pid, &st, 0) < 0 && errno == EINTR) {}
+        }
+        task_exited(t, st);
+    }
+    if (t->outfd >= 0) close(t->outfd);
+    if (t->errfd >= 0) close(t->errfd);
+    t->outfd = t->errfd = -1;
+}
+
+/* Called by the GC when a Task is freed */
+static void task_dispose(Task *t) {
+    task_stop(t);
+    free(t->exe);
+    free(t->err);
+    tasks_alive--;
+}
+
+/* At the end of the program: stops the agents that are still running. Returns how many there were */
+static int tasks_stop_all(void) {
+    int n = 0;
+    for (Obj *o = objects; o; o = o->next)
+        if (o->type == O_TASK && ((Task *)o)->state == TASK_RUNNING) { task_stop((Task *)o); n++; }
+    return n;
+}
+
+static bool n_agent_async(int argc, Value *a, Value *out) {
+    const Agent *ag = &agents[(int)a[0].as.n];
+    while (nrunning >= TASKS_MAX && task_reap_any()) {}
+    if (nrunning >= TASKS_MAX) return nerr("async ask(%s): too many agents are running", ag->name);
+
+    Proc p;
+    char *exe = NULL;
+    char tag[32];
+    snprintf(tag, sizeof tag, "ask #%d", task_serial + 1);
+    if (!ask_begin(argc, a, tag, &p, &exe)) {
+        ask_error_prefix(ag);
+        free(exe);
+        return false;
+    }
+    Task *t = (Task *)alloc_obj(sizeof(Task), O_TASK);
+    t->state = TASK_RUNNING;
+    t->text_mode = ask_text_mode(a[1]);
+    t->id = ++task_serial;
+    t->agent = (int)a[0].as.n;
+    t->pid = p.pid;
+    t->outfd = p.outfd;
+    t->errfd = p.errfd;
+    t->status = 0;
+    t->exe = exe;
+    t->err = NULL;
+    t->spec = a[1];
+    t->result = NIL_V;
+    running[nrunning++] = t;
+    tasks_alive++;
+    *out = TASK_V(t);
+    return true;
+}
+
+/* await(value, ...): waits for every async ask among the values, including those inside lists and maps.
+ * The VM waits for pending arguments before it calls any built-in function, so nothing is left to do here */
+static bool n_await(int argc, Value *a, Value *out) {
+    (void)argc;
+    (void)a;
+    *out = NIL_V;
+    return true;
+}
+
+/* If *v is a pending async ask, waits for it and replaces it with the result */
+static bool force(Value *v) {
+    if (v->t != V_TASK) return true;
+    Task *t = v->as.task;
+    if (!task_wait(t)) return false;
+    *v = t->result;
+    return true;
+}
+
+/* The same, also for pending values inside lists and maps (to any depth). Each one found is replaced in place.
+ * First collects the slots, using the GC mark bit to visit shared or self-containing collections only once;
+ * the marks are cleared before any waiting starts, because waiting creates objects and may run the GC. */
+static Value **pend_slots;
+static Obj **pend_seen;
+static int npend, cpend, nseen, cseen;
+static void find_pending(Value *v, int depth) {
+    if (v->t == V_TASK) {
+        if (npend == cpend) { cpend = cpend < 16 ? 16 : cpend * 2; pend_slots = xrealloc(pend_slots, cpend * sizeof(Value *)); }
+        pend_slots[npend++] = v;
+        return;
+    }
+    if ((v->t != V_LIST && v->t != V_MAP) || v->as.o->marked || depth > 200) return;
+    v->as.o->marked = true;
+    if (nseen == cseen) { cseen = cseen < 16 ? 16 : cseen * 2; pend_seen = xrealloc(pend_seen, cseen * sizeof(Obj *)); }
+    pend_seen[nseen++] = v->as.o;
+    if (v->t == V_LIST) {
+        for (int i = 0; i < v->as.l->count; i++) find_pending(&v->as.l->items[i], depth + 1);
+    } else {
+        Map *m = v->as.m;
+        for (int i = 0; i < m->count; i++)
+            if (m->entries[i].key.t != V_UNDEF) find_pending(&m->entries[i].val, depth + 1);
+    }
+}
+static bool force_deep(Value *v) {
+    if (v->t != V_TASK && v->t != V_LIST && v->t != V_MAP) return true;
+    npend = nseen = 0;
+    find_pending(v, 0);
+    for (int i = 0; i < nseen; i++) pend_seen[i]->marked = false;
+    int n = npend;                              /* npend may be reused by a nested call; the slots stay valid */
+    for (int i = 0; i < n; i++) {
+        if (pend_slots[i] != v) tasks_dirty = true;
+        if (!force(pend_slots[i])) return false;
+    }
+    return true;
+}
+
+/* While any async ask exists, the VM passes every instruction through here before running it.
+ * Operands that the instruction needs as actual values are waited for; instructions that only move a value
+ * (variables, list and map literals, arguments of user functions, return) leave it pending.
+ * ip points just past the opcode. Returns 0 on error, 1 to run the instruction, 2 to skip it. */
+static int force_operands(uint8_t op, const uint8_t *ip, Value *sp, Value *slots) {
+#define F(v)  do { if (!force(v)) return 0; } while (0)
+#define FD(v) do { if (!force_deep(v)) return 0; } while (0)
+    switch (op) {
+    case OP_GET_LOCAL: case OP_GET_GLOBAL: {    /* a variable whose ask has finished becomes the plain result */
+        Value *v = op == OP_GET_LOCAL ? &slots[ip[0]] : &gvals[(ip[0] << 8) | ip[1]];
+        if (v->t == V_TASK && v->as.task->state == TASK_DONE) { *v = v->as.task->result; tasks_dirty = true; }
+        break;
+    }
+    case OP_ADD: case OP_EQ: case OP_NE: case OP_IN:
+        FD(sp - 2); FD(sp - 1);
+        break;
+    case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
+    case OP_LT: case OP_LE: case OP_GT: case OP_GE:
+    case OP_JLT: case OP_JLE: case OP_JGT: case OP_JGE:
+    case OP_INDEX_GET:
+        F(sp - 2); F(sp - 1);
+        break;
+    case OP_NEG: case OP_NOT:
+    case OP_ADD_K: case OP_SUB_K: case OP_MUL_K: case OP_DIV_K: case OP_MOD_K:
+    case OP_LT_K: case OP_LE_K: case OP_GT_K: case OP_GE_K:
+    case OP_JLT_K: case OP_JLE_K: case OP_JGT_K: case OP_JGE_K:
+    case OP_JUMP_IF_FALSE: case OP_AND: case OP_OR:
+        F(sp - 1);
+        break;
+    case OP_FOR_PREP:
+        F(&slots[ip[0]]); F(&slots[ip[0] + 1]);
+        break;
+    case OP_ITER:
+        F(&slots[ip[0]]);
+        break;
+    case OP_MAP: {                              /* keys are needed as values; the values of the map may stay pending */
+        int n = (ip[0] << 8) | ip[1];
+        for (int i = 0; i < n; i++) F(sp - 2 * n + 2 * i);
+        break;
+    }
+    case OP_INDEX_SET:                          /* [target] [key] [value]: the value may stay pending */
+        F(sp - 3); F(sp - 2);
+        break;
+    case OP_CALL: {
+        int argc = ip[0];
+        Value *callee = sp - 1 - argc;
+        F(callee);
+        if (callee->t == V_NATIVE)
+            for (int i = 1; i <= argc; i++) {
+                if (callee->as.nat == n_len) F(callee + i); else FD(callee + i);
+            }
+        break;
+    }
+    case OP_INVOKE: {                           /* [target] [args...] [built-in function] */
+        int argc = ip[0];
+        NativeFn f = sp[-1].as.nat;
+        Value *target = sp - 2 - argc;
+        if (f == n_push || f == n_shift || f == n_pop) F(target);   /* elements move in and out without waiting */
+        else for (int i = 0; i <= argc; i++) FD(target + i);
+        break;
+    }
+    case OP_PRINT:
+        for (int i = ip[0]; i > 0; i--) FD(sp - i);
+        break;
+    case OP_CHECK: case OP_CHECK_LOCAL: {       /* a pending value passes the annotation; its own -> type is checked on arrival */
+        Value *v = op == OP_CHECK ? sp - 1 : &slots[ip[0]];
+        if (v->t == V_TASK && v->as.task->state != TASK_DONE) return 2;
+        FD(v);
+        break;
+    }
+    default:
+        break;
+    }
+    return 1;
+#undef F
+#undef FD
 }
 
 static void define_native(const char *name, NativeFn f) {
@@ -4005,7 +4378,7 @@ int main(int argc, char **argv) {
         
         {"type", n_type},
         {"split", n_split}, {"input", n_input}, {"args", n_args}, {"log", n_log}, {"sleep", n_sleep},
-        {"to_json", n_to_json}, {"from_json", n_from_json}, {"gc", n_gc},
+        {"to_json", n_to_json}, {"from_json", n_from_json}, {"gc", n_gc}, {"await", n_await},
     };
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);
 
@@ -4017,5 +4390,11 @@ int main(int argc, char **argv) {
     gc_on = true;
     bool ok = run(script);
     fflush(stdout);
+    int stopped = tasks_stop_all();             /* async asks nobody waited for */
+    if (stopped > 0) {
+        char msg[64];
+        int n = snprintf(msg, sizeof msg, "stopped %d unfinished ask%s", stopped, stopped == 1 ? "" : "s");
+        log_line("async", msg, n, true);
+    }
     return ok ? 0 : 70;
 }

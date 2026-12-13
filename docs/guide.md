@@ -301,6 +301,37 @@ fn summarize(text: string) -> [string] {
 }
 ```
 
+### Asking several agents at once
+
+One agent call can take a while. If you write `async` in front of `ask`, the agent starts and your script moves on to the next line without waiting. Start several, then wait for all of them with `await`.
+
+```myna
+agent claude
+
+let pros = async ask() -> [string] /* Three advantages of remote work */
+let cons = async ask() -> [string] /* Three disadvantages of remote work */
+await(pros, cons)                # both agents work at the same time; wait here for both
+print(len(pros), len(cons))      # from here on they are ordinary lists
+```
+
+- What `async ask` gives you is a value that has not arrived yet. You can keep it in a variable, put it in a list, or pass it to your own function, and none of that waits.
+- The moment you actually use it (compute with it, print it, test it in an `if`), Myna waits for the answer first. So forgetting `await` does not give a wrong result; `await` is for waiting for several in one place.
+- `await` also looks inside lists and maps. For a loop, collect the pending values and await the list:
+
+```myna
+let summaries = []
+for topic in ["lists", "maps", "strings"] {
+  summaries.push(async ask() /* Explain ${topic} in one sentence */)
+}
+await(summaries)
+for s in summaries { print(s) }
+```
+
+- To reuse a variable, just assign again without `let`: `pros = async ask() -> [string] /* ... */`.
+- If an agent fails, the error appears at the line where its value is waited for.
+- At most 8 agents run at the same time; the next `async ask` waits for a free place. Agents still running when the script ends are stopped.
+- Agents that change files in the same folder at the same time can overwrite each other. Use `async` for reading and thinking, or give each agent its own folder with the `dir` option.
+
 ### Trying it without installing anything
 
 The repository includes mock agents. Use them to try out the flow without a real agent.

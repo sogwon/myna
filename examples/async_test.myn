@@ -1,0 +1,40 @@
+# async ask test: several agents run at the same time. Uses the mock agents, which can answer after a delay
+#   ./myna examples/async_test.myn        (about 4 seconds; one after another it would take about 10)
+agent mock = claude {cmd: "test/mock_claude.py"}
+agent coder = codex {cmd: "test/mock_cli.py"}
+
+# start three asks and carry on; await waits for all of them
+let fruits = async ask(mock) -> [string] /* SLEEP 1 A few fruit names */
+let primes = async ask(coder) -> int /* SLEEP 1 How many primes are there? */
+let intro = async ask() /* SLEEP 1 Introduce Myna in one sentence */
+print("three asks started")
+await(fruits, primes, intro)
+print(len(fruits), primes + 1, intro)          # ordinary values from here on
+
+# reusing a variable is a plain assignment. Using the value waits for it, even without await
+primes = async ask(coder) -> int /* SLEEP 0.2 How many primes are there? */
+print(primes * 2)
+
+# an unknown number of asks: put the pending values in a list and await the list
+let answers = []
+for topic in ["lists", "maps", "strings"] {
+  answers.push(async ask(mock) /* SLEEP 1 Explain ${topic} */)
+}
+print(len(answers), "asks running")
+await(answers)
+for answer in answers { print(answer) }
+
+# pending values pass through variables, collections and function arguments without waiting
+fn first(xs) { return xs[0] }
+let pair = [async ask() -> int /* SLEEP 0.2 A number */, async ask() -> bool /* SLEEP 0.2 Yes or no? */]
+print(first(pair) + 1, pair)
+
+# more than eight at once: the ninth start waits until one of the running agents finishes
+let many = []
+for i in 0..10 { many.push(async ask(mock) -> int /* SLEEP 0.3 A number */) }
+await(many)
+print(many)
+
+# an ask nobody waits for is stopped when the script ends
+let unused = async ask(mock) /* SLEEP 30 Never read */
+print("done")

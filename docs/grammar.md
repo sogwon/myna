@@ -15,7 +15,7 @@ This is the complete grammar of the Myna language. If you are new, start with th
 |---|---|
 | Declaring and freeing | `agent` `let` `fn` `free` |
 | Flow | `if` `else` `while` `for` `in` `break` `continue` `return` |
-| Calls | `ask` `print` |
+| Calls | `ask` `async` `print` |
 | Values | `true` `false` `nil` |
 | Logic | `and` `or` `not` |
 | Types | `int` `number` `string` `bool` `any` `list` `map` |
@@ -183,6 +183,7 @@ An unknown method name, a wrong number of arguments, and `xs.shift` without pare
 | `input()`, `input(prompt text)` | Read one line while running. Always a string (`""` at end of input) |
 | `log(value, ...)` | Write one line to the log file only, without printing it to the screen |
 | `sleep(seconds)` | Pause for that long. Fractions are allowed |
+| `await(value, ...)` | Wait for every pending `async ask` among the values, including those inside lists and maps. Returns `nil` |
 | `to_json(value)`, `from_json(string)` | Convert to JSON, read JSON |
 | `gc()` | Run the GC right away |
 | `clock()` `sqrt(x)` `floor(x)` | CPU time used by the program (seconds), square root, round down |
@@ -215,6 +216,7 @@ Runtime error: ...
 | `log(value, ...)` | The values on one line. Not shown on screen, recorded in the log only |
 | Prompt sent to an agent | `[ask] agent-name: prompt` — only the first 100 characters, followed by `…` if longer (newlines become spaces) |
 | Result returned by an agent | `[answer] agent-name: result` (in full) |
+| `async ask` | The same two lines with a serial number: `[ask #3] agent-name: prompt` when it starts, `[answer #3] agent-name: result` when it is waited for |
 
 - Each run starts with `# script-file-name` and `(yyyy-mm-dd hh:mm:ss start)` and ends with `(yyyy-mm-dd hh:mm:ss end)`, with blank lines in between. The end line is written even when the run ends with an error.
 - You set the log file with `--log path` at launch. If you do not, it is the script name with `.myn` replaced by `.log` (`a.myn` → `a.log`).
@@ -249,6 +251,25 @@ let answer = ask() /* Ask the default agent and receive a string */
 - What is inside `/* */` is not a comment but the prompt. It can span multiple lines; leading and trailing blank lines and the common indentation are stripped.
 - `${expr}` inside a prompt inserts the value at that spot (lists and maps as JSON). Write a literal `${` as `\$`, and a `*/` that does not close the block as `\*/`.
 - `ask` is an expression, so it can be used anywhere: in `let`, `if`, `return`, or a function argument. Using `agent` where an expression is expected is a compile error.
+
+### Async
+
+```myna
+let a = async ask(reviewer) -> [string] /* Review file A */
+let b = async ask(coder) -> int /* Count the tests */
+await(a, b)
+```
+
+| Rule | Details |
+|---|---|
+| `async ask(...)` | Starts the agent and returns a pending value right away. `async` can only be followed by an `ask` call |
+| `await(value, ...)` | Waits for every pending value among the arguments, including those inside lists and maps |
+| Using a pending value | Arithmetic, comparison, `print`, `if`, indexing, and built-in functions and methods wait for it and continue with the result |
+| Moving a pending value | Assignment, list and map literals, arguments of your own functions, `return`, `push`, `pop`, `shift` do not wait. `len(xs)` waits only if `xs` itself is pending |
+| Errors | A failed agent or an answer that does not match `-> type` raises the runtime error where the value is waited for |
+| Type annotations | A pending value passes a variable or parameter annotation; the answer is checked against the ask's own `-> type` when it arrives |
+| Limit | At most 8 agents run at once; a further `async ask` waits for one to finish |
+| Unused asks | An ask that nothing refers to any more is stopped when the GC frees it, and asks still running at the end of the script are stopped |
 
 ## 14. Removed notation
 
