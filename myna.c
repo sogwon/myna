@@ -16,7 +16,8 @@
  *   - 복합 대입 += -= *= /=, 포함 검사 x in y
  *   - 마크-스윕 가비지 컬렉터 (문자열, 리스트, 맵)
  *   - 내장 함수: len type split input
- *   - 리스트/맵을 바꾸는 함수: shift pop push add set del sort (리스트/맵에는 +를 쓰지 않는다. remove, keys, values는 없앰)
+ *   - 리스트/맵의 메서드: xs.shift() xs.pop() xs.push(v) xs.add(ys) m.set(k, v) m.del(k) m.add(m2) m.sort()
+ *     점 형태로만 부른다 (리스트/맵에는 +를 쓰지 않는다. remove, keys, values는 없앰)
  *   - 합친 명령어: n - 1 → SUB_K, if n < 2 → JLT_K, x = ... → SET_*_POP
  *   - to_json / from_json
  *
@@ -1066,6 +1067,13 @@ static bool n_int(int argc, Value *a, Value *out);
 static bool n_bool(int argc, Value *a, Value *out);
 static bool n_list(int argc, Value *a, Value *out);
 static bool n_map(int argc, Value *a, Value *out);
+static bool n_shift(int argc, Value *a, Value *out);
+static bool n_pop(int argc, Value *a, Value *out);
+static bool n_push(int argc, Value *a, Value *out);
+static bool n_add(int argc, Value *a, Value *out);
+static bool n_set(int argc, Value *a, Value *out);
+static bool n_del(int argc, Value *a, Value *out);
+static bool n_sort(int argc, Value *a, Value *out);
 
 /* ============================================================
  * 3. 바이트코드
@@ -1092,7 +1100,7 @@ enum { F_NONE, F_U8, F_CONST, F_GLOBAL, F_FWD, F_BACK, F_U8FWD, F_U8BACK, F_COUN
     X(OP_JLT_K, F_KFWD) X(OP_JLE_K, F_KFWD) X(OP_JGT_K, F_KFWD) X(OP_JGE_K, F_KFWD)       \
     X(OP_FOR_PREP, F_U8FWD) X(OP_FOR_STEP, F_U8BACK) X(OP_ITER, F_U8FWD)                  \
     X(OP_LIST, F_COUNT) X(OP_MAP, F_COUNT) X(OP_INDEX_GET, F_NONE) X(OP_INDEX_SET, F_NONE) \
-    X(OP_CALL, F_U8) X(OP_RETURN, F_NONE) X(OP_PRINT, F_U8)                                \
+    X(OP_CALL, F_U8) X(OP_INVOKE, F_U8) X(OP_RETURN, F_NONE) X(OP_PRINT, F_U8)                                \
     X(OP_CHECK, F_CHECK) X(OP_CHECK_LOCAL, F_CHECKL)
 
 #define X(o, f) o,
@@ -1862,10 +1870,52 @@ static void index_(bool can_assign) {
 
 /* m.이름 은 m["이름"] 과 같다 */
 /* m.이름 표기는 없다. 맵의 값은 m[이름]이나 m[${키변수}]로만 읽고 쓴다 */
+/* 리스트와 맵의 메서드. 대상.이름(인자) 형태로만 부른다 */
+static const struct { const char *name; NativeFn fn; int min, max; } methods[] = {
+    {"shift", n_shift, 0, 0}, {"pop", n_pop, 0, 0}, {"push", n_push, 1, 1}, {"add", n_add, 1, 1},
+    {"set", n_set, 2, 2}, {"del", n_del, 1, 1}, {"sort", n_sort, 0, 1},
+};
+#define NMETHODS ((int)(sizeof methods / sizeof methods[0]))
+static int find_method(const char *name, int len) {
+    for (int i = 0; i < NMETHODS; i++)
+        if ((int)strlen(methods[i].name) == len && memcmp(methods[i].name, name, len) == 0) return i;
+    return -1;
+}
+
+/* 대상.메서드(인자...). 점 뒤에는 메서드 호출만 올 수 있다 (맵의 값은 m[이름]으로 읽는다) */
 static void dot(bool can_assign) {
     (void)can_assign;
-    error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[이름] 또는 m[${키변수}] 형태로 적으세요");
-    if (check(T_IDENT) || check(T_TYPE)) advance();     /* 오류가 이어지지 않게 이름은 넘긴다 */
+    if (!check(T_IDENT) && !check(T_TYPE)) { error_at(&P.cur, "'.' 뒤에는 메서드 이름이 필요합니다: xs.push(값)"); return; }
+    advance();
+    Token name = P.prev;
+    int mi = name.type == T_IDENT ? find_method(name.start, name.len) : -1;
+    if (!check(T_LPAREN)) {
+        if (mi >= 0) error("메서드는 괄호를 붙여 부릅니다: xs.push(값)");
+        else error("m.이름 표기는 쓸 수 없습니다. 맵의 값은 m[이름] 또는 m[${키변수}] 형태로 적으세요");
+        return;
+    }
+    if (mi < 0) error("모르는 메서드입니다. 쓸 수 있는 메서드: shift pop push add set del sort");
+    advance();
+    int argc = 0;
+    if (!check(T_RPAREN)) {
+        do {
+            expression();
+            if (++argc > 250) error("인자가 너무 많습니다");
+        } while (match(T_COMMA));
+    }
+    consume(T_RPAREN, "인자 목록 뒤에 ')'가 필요합니다");
+    if (mi < 0) return;
+    if (argc < methods[mi].min || argc > methods[mi].max) {
+        char msg[160];
+        if (methods[mi].min == methods[mi].max)
+            snprintf(msg, sizeof msg, "%s(): 인자 %d개가 필요한데 %d개를 받았습니다", methods[mi].name, methods[mi].min, argc);
+        else
+            snprintf(msg, sizeof msg, "%s(): 인자는 %d~%d개여야 하는데 %d개를 받았습니다", methods[mi].name, methods[mi].min, methods[mi].max, argc);
+        error(msg);
+        return;
+    }
+    emit_const(NATIVE_V(methods[mi].fn));
+    op8(OP_INVOKE, argc);
 }
 
 static void list_lit(bool ca) {
@@ -2687,7 +2737,11 @@ static bool run(Fn *script) {
 
     CASE(OP_GET_GLOBAL) {
         uint16_t g = READ16();
-        if (G[g].t == V_UNDEF) ERR(gfreed[g] ? "free로 해제한 변수 '%s'" : "정의되지 않은 변수 '%s'", gnames[g]);
+        if (G[g].t == V_UNDEF) {
+            if (!gfreed[g] && find_method(gnames[g], (int)strlen(gnames[g])) >= 0)
+                ERR("'%s'는 메서드입니다. 대상.%s(...) 형태로 부르세요", gnames[g], gnames[g]);
+            ERR(gfreed[g] ? "free로 해제한 변수 '%s'" : "정의되지 않은 변수 '%s'", gnames[g]);
+        }
         PUSH(G[g]);
         NEXT();
     }
@@ -2724,8 +2778,8 @@ static bool run(Fn *script) {
             sp--;
             sp[-1] = STR_V(r);
         }
-        else if (a.t == V_LIST || b.t == V_LIST) ERR("리스트에는 '+'를 쓸 수 없습니다. 뒤에 더하려면 push(리스트, 값)이나 add(리스트, 리스트)를 쓰세요");
-        else if (a.t == V_MAP || b.t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 더하려면 set(맵, 키, 값)이나 add(맵, 맵)을 쓰세요");
+        else if (a.t == V_LIST || b.t == V_LIST) ERR("리스트에는 '+'를 쓸 수 없습니다. 뒤에 더하려면 xs.push(값)이나 xs.add(리스트)를 쓰세요");
+        else if (a.t == V_MAP || b.t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 더하려면 m.set(키, 값)이나 m.add(맵)을 쓰세요");
         else ERR("'+'는 숫자끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
@@ -2773,8 +2827,8 @@ static bool run(Fn *script) {
         Value k = K[READ16()];
         if (TOP(0).t == V_NUM) sp[-1].as.n += k.as.n;
         else if (TOP(0).t == V_STR) { SYNC(); Str *r = concat(TOP(0), k); sp[-1] = STR_V(r); }
-        else if (TOP(0).t == V_LIST) ERR("리스트에는 '+'를 쓸 수 없습니다. 뒤에 더하려면 push(리스트, 값)이나 add(리스트, 리스트)를 쓰세요");
-        else if (TOP(0).t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 더하려면 set(맵, 키, 값)이나 add(맵, 맵)을 쓰세요");
+        else if (TOP(0).t == V_LIST) ERR("리스트에는 '+'를 쓸 수 없습니다. 뒤에 더하려면 xs.push(값)이나 xs.add(리스트)를 쓰세요");
+        else if (TOP(0).t == V_MAP) ERR("맵에는 '+'를 쓸 수 없습니다. 더하려면 m.set(키, 값)이나 m.add(맵)을 쓰세요");
         else ERR("'+'는 숫자끼리, 또는 문자열과 함께만 쓸 수 있습니다");
         NEXT();
     }
@@ -2965,6 +3019,17 @@ static bool run(Fn *script) {
         }
         NEXT();
     }
+    /* 메서드 호출 xs.push(v): 스택에는 [대상] [인자...] [내장 함수]가 있다 */
+    CASE(OP_INVOKE) {
+        int argc = READ8();
+        Value callee = POP();
+        Value r = NIL_V;
+        SYNC();
+        if (!callee.as.nat(argc + 1, sp - argc - 1, &r)) ERR("%s", nerr_msg);
+        sp -= argc + 1;
+        PUSH(r);
+        NEXT();
+    }
     CASE(OP_RETURN) {
         Value r = POP();
         if (--nframes == 0) return true;
@@ -3052,34 +3117,35 @@ static bool n_len(int argc, Value *a, Value *out) {
     default:     return nerr("len(): 문자열, 리스트, 맵만 받을 수 있습니다");
     }
 }
-/* ---------- 리스트와 맵을 바꾸는 함수 ----------
- * 리스트와 맵은 연산자(+, -)가 아니라 함수로만 바꾼다. 모두 첫 인자를 그 자리에서 바꾼다.
- *   shift(리스트)        앞에서 빼기 (뺀 값을 돌려준다)
- *   pop(리스트)          뒤에서 빼기 (뺀 값을 돌려준다)
- *   push(리스트, 값)     뒤에 더하기
- *   add(리스트, 리스트)   뒤에 리스트 더하기
- *   set(맵, 키, 값)      키:값 추가 (있는 키면 값을 바꾼다)
- *   del(맵, 키)          키로 키:값 삭제.  del(맵, [키, ...])는 여러 개 삭제. 없는 키는 그냥 넘어간다
- *   add(맵, 맵)          맵을 추가 (같은 키는 뒤 맵의 값)
- *   sort(맵)             키로 정렬한 새 맵.  sort(맵, "value")는 값으로 정렬
- * push, add, set, del은 바꾼 리스트/맵을 돌려준다 */
+/* ---------- 리스트와 맵의 메서드 ----------
+ * 리스트와 맵은 연산자(+, -)가 아니라 메서드로만 바꾼다. 대상.이름(인자) 형태로만 부른다.
+ *   xs.shift()          앞에서 빼기 (뺀 값을 돌려준다)
+ *   xs.pop()            뒤에서 빼기 (뺀 값을 돌려준다)
+ *   xs.push(값)         뒤에 더하기
+ *   xs.add(리스트)       뒤에 리스트 더하기
+ *   m.set(키, 값)       키:값 추가 (있는 키면 값을 바꾼다)
+ *   m.del(키)           키로 키:값 삭제.  m.del([키, ...])는 여러 개 삭제. 없는 키는 그냥 넘어간다
+ *   m.add(맵)           맵을 추가 (같은 키는 뒤 맵의 값)
+ *   m.sort()            키로 정렬한 새 맵.  m.sort("value")는 값으로 정렬
+ * push, add, set, del은 바꾼 리스트/맵을 돌려주므로 이어 쓸 수 있다: m.set("a", 1).del("b")
+ * 인자 개수는 컴파일할 때 검사한다. a[0]이 점 앞의 대상이다 */
 static bool n_push(int argc, Value *a, Value *out) {
-    NEED_ARGS("push", 2);
-    if (a[0].t != V_LIST) return nerr("push(): 첫 인자는 리스트여야 합니다");
+    (void)argc;
+    if (a[0].t != V_LIST) return nerr("push(): 리스트에만 쓸 수 있습니다");
     list_push(a[0].as.l, a[1]);
     *out = a[0];
     return true;
 }
 static bool n_pop(int argc, Value *a, Value *out) {
-    NEED_ARGS("pop", 1);
-    if (a[0].t != V_LIST) return nerr("pop(): 리스트가 필요합니다");
+    (void)argc;
+    if (a[0].t != V_LIST) return nerr("pop(): 리스트에만 쓸 수 있습니다");
     if (a[0].as.l->count == 0) return nerr("pop(): 빈 리스트입니다");
     *out = a[0].as.l->items[--a[0].as.l->count];
     return true;
 }
 static bool n_shift(int argc, Value *a, Value *out) {
-    NEED_ARGS("shift", 1);
-    if (a[0].t != V_LIST) return nerr("shift(): 리스트가 필요합니다");
+    (void)argc;
+    if (a[0].t != V_LIST) return nerr("shift(): 리스트에만 쓸 수 있습니다");
     List *l = a[0].as.l;
     if (l->count == 0) return nerr("shift(): 빈 리스트입니다");
     *out = l->items[0];
@@ -3088,7 +3154,7 @@ static bool n_shift(int argc, Value *a, Value *out) {
     return true;
 }
 static bool n_add(int argc, Value *a, Value *out) {
-    NEED_ARGS("add", 2);
+    (void)argc;
     if (a[0].t == V_LIST && a[1].t == V_LIST) {
         List *dst = a[0].as.l, *src = a[1].as.l;
         int n = src->count;                         /* add(xs, xs)여도 끝나도록 개수를 먼저 잡는다 */
@@ -3100,18 +3166,18 @@ static bool n_add(int argc, Value *a, Value *out) {
             for (int i = 0; i < src->count; i++)
                 if (src->entries[i].key.t != V_UNDEF) map_set(dst, src->entries[i].key, src->entries[i].val);
     } else if (a[0].t == V_LIST) {
-        return nerr("add(): 리스트에는 리스트만 더할 수 있습니다. 값 하나는 push(리스트, 값)으로 더하세요");
+        return nerr("add(): 리스트에는 리스트만 더할 수 있습니다. 값 하나는 xs.push(값)으로 더하세요");
     } else if (a[0].t == V_MAP) {
-        return nerr("add(): 맵에는 맵만 더할 수 있습니다. 키와 값 하나는 set(맵, 키, 값)으로 더하세요");
+        return nerr("add(): 맵에는 맵만 더할 수 있습니다. 키와 값 하나는 m.set(키, 값)으로 더하세요");
     } else {
-        return nerr("add(): add(리스트, 리스트) 또는 add(맵, 맵) 형태로 써야 합니다");
+        return nerr("add(): 리스트나 맵에만 쓸 수 있습니다");
     }
     *out = a[0];
     return true;
 }
 static bool n_set(int argc, Value *a, Value *out) {
-    NEED_ARGS("set", 3);
-    if (a[0].t != V_MAP) return nerr("set(): 첫 인자는 맵이어야 합니다");
+    (void)argc;
+    if (a[0].t != V_MAP) return nerr("set(): 맵에만 쓸 수 있습니다");
     if (!valid_key(a[1])) return nerr("set(): 맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
     if (reserved_key_value(a[1])) return nerr("set(): " RESERVED_KEY_MSG, a[1].as.s->chars);
     map_set(a[0].as.m, a[1], a[2]);
@@ -3119,8 +3185,8 @@ static bool n_set(int argc, Value *a, Value *out) {
     return true;
 }
 static bool n_del(int argc, Value *a, Value *out) {
-    NEED_ARGS("del", 2);
-    if (a[0].t != V_MAP) return nerr("del(): 첫 인자는 맵이어야 합니다");
+    (void)argc;
+    if (a[0].t != V_MAP) return nerr("del(): 맵에만 쓸 수 있습니다");
     if (a[1].t == V_LIST) {
         List *ks = a[1].as.l;
         for (int i = 0; i < ks->count; i++)
@@ -3129,7 +3195,7 @@ static bool n_del(int argc, Value *a, Value *out) {
     } else if (valid_key(a[1])) {
         map_remove(a[0].as.m, a[1]);
     } else {
-        return nerr("del(): 둘째 인자는 키 하나이거나 키의 리스트여야 합니다");
+        return nerr("del(): 인자는 키 하나이거나 키의 리스트여야 합니다");
     }
     *out = a[0];
     return true;
@@ -3162,13 +3228,12 @@ static void sort_entries(Entry *es, Entry *tmp, int n, bool by_val) {
     memcpy(es, tmp, sizeof(Entry) * n);
 }
 static bool n_sort(int argc, Value *a, Value *out) {
-    if (argc != 1 && argc != 2) return nerr("sort(): sort(맵) 또는 sort(맵, \"value\") 형태로 써야 합니다");
-    if (a[0].t != V_MAP) return nerr("sort(): 첫 인자는 맵이어야 합니다");
+    if (a[0].t != V_MAP) return nerr("sort(): 맵에만 쓸 수 있습니다");
     bool by_val = false;
     if (argc == 2) {
         if (a[1].t == V_STR && strcmp(a[1].as.s->chars, "value") == 0) by_val = true;
         else if (!(a[1].t == V_STR && strcmp(a[1].as.s->chars, "key") == 0))
-            return nerr("sort(): 둘째 인자는 \"key\"(키로 정렬)나 \"value\"(값으로 정렬)여야 합니다");
+            return nerr("sort(): 인자는 \"key\"(키로 정렬)나 \"value\"(값으로 정렬)여야 합니다");
     }
     Map *src = a[0].as.m;
     int n = 0;
@@ -3761,8 +3826,8 @@ int main(int argc, char **argv) {
 
     static const struct { const char *name; NativeFn fn; } natives[] = {
         {"clock", n_clock}, {"sqrt", n_sqrt}, {"floor", n_floor}, {"len", n_len},
-        {"push", n_push}, {"pop", n_pop}, {"shift", n_shift}, {"add", n_add},
-        {"set", n_set}, {"del", n_del}, {"sort", n_sort}, {"type", n_type},
+        
+        {"type", n_type},
         {"split", n_split}, {"input", n_input},
         {"to_json", n_to_json}, {"from_json", n_from_json}, {"gc", n_gc},
     };
