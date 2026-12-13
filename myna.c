@@ -3125,7 +3125,8 @@ static bool n_len(int argc, Value *a, Value *out) {
  *   xs.push(값)         뒤에 더하기. 값이 리스트면 그 원소들을 뒤에 잇는다
  *                       (리스트 자체를 원소 하나로 넣으려면 한 번 더 감싼다: xs.push([[1, 2]]))
  *   m.set(키, 값)       키:값 추가 (있는 키면 값을 바꾼다)
- *   m.remove(키)        키로 키:값 삭제.  m.remove([키, ...])는 여러 개 삭제. 없는 키는 그냥 넘어간다
+ *   m.remove(키)        키로 키:값 삭제.  m.remove([키, ...])는 여러 개 삭제. 없는 키와
+ *                       리스트 안의 키가 될 수 없는 값은 그냥 넘어간다
  *   m.add(맵)           맵을 추가 (같은 키는 뒤 맵의 값)
  *   m.sort()            키로 정렬한 새 맵
  *   m.sort_by_value()   값으로 정렬한 새 맵
@@ -3189,9 +3190,8 @@ static bool n_remove(int argc, Value *a, Value *out) {
     if (a[0].t != V_MAP) return nerr("remove(): 맵에만 쓸 수 있습니다");
     if (a[1].t == V_LIST) {
         List *ks = a[1].as.l;
-        for (int i = 0; i < ks->count; i++)
-            if (!valid_key(ks->items[i])) return nerr("remove(): 키 리스트에는 문자열, 숫자, 불리언만 넣을 수 있습니다");
-        for (int i = 0; i < ks->count; i++) map_remove(a[0].as.m, ks->items[i]);
+        for (int i = 0; i < ks->count; i++)             /* 키가 될 수 없는 값은 없는 키처럼 그냥 넘어간다 */
+            if (valid_key(ks->items[i])) map_remove(a[0].as.m, ks->items[i]);
     } else if (valid_key(a[1])) {
         map_remove(a[0].as.m, a[1]);
     } else {
