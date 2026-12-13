@@ -5,6 +5,7 @@
  * 실행:  ./myna 파일.myn
  *        ./myna -d 파일.myn            컴파일된 바이트코드 보기
  *        ./myna --gc-stress 파일.myn   객체를 만들 때마다 GC 실행 (GC 검증용)
+ *        ./myna --manual-gc 파일.myn   GC를 자동으로 돌리지 않고 gc()를 부를 때만 실행
  *
  * 전체 흐름:
  *   소스 코드 → [렉서] → 토큰 → [컴파일러(Pratt 파서)] → 바이트코드 → [VM]
@@ -25,7 +26,7 @@
  *   - AI 에이전트: 파일 맨 위에서 선언하고, 프롬프트 블록으로 부른다
  *       agent claude                            처음 선언한 에이전트가 기본값
  *       agent 검토자 = codex {model: "..."}
- *       let n = agent(검토자)::int { 1부터 ${끝}까지의 합은? }
+ *       let n = agent(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -130,6 +131,7 @@ static Value *vm_sp = stack;           /* GC가 볼 스택 꼭대기 (할당 전
 static Obj *objects;
 static size_t bytes_alloc, next_gc = 1u << 20;
 static bool gc_on, gc_stress;
+static bool gc_manual;                  /* --manual-gc: gc()를 부를 때만 수집한다 */
 static Obj **gray;
 static int ngray, cgray;
 static Value *tmp_roots;               /* 내장 함수가 만드는 중인 객체를 잠시 보호 */
@@ -146,7 +148,7 @@ static void *mem(void *p, size_t old, size_t sz) {
 /* 객체를 새로 만들 때만 GC가 일어날 수 있다.
  * 그러므로 이 함수를 부르기 전에 살아 있어야 할 값은 모두 루트(스택, 전역, tmp_roots)에 있어야 한다. */
 static Obj *alloc_obj(size_t size, OType t) {
-    if (gc_on && (gc_stress || bytes_alloc > next_gc)) collect();
+    if (gc_on && !gc_manual && (gc_stress || bytes_alloc > next_gc)) collect();
     Obj *o = mem(NULL, 0, size);
     o->type = t;
     o->marked = false;
@@ -980,7 +982,7 @@ typedef struct {
 static Agent agents[AGENTS_MAX];                /* 0번이 기본 에이전트 */
 static int nagents;
 
-/* agent(...) { } 가 부르는 내장 함수 (아래에서 정의) */
+/* agent 호출이 부르는 내장 함수 (아래에서 정의) */
 static bool n_agent(int argc, Value *a, Value *out);
 
 /* ============================================================
@@ -1074,7 +1076,7 @@ static int global_slot(const char *s, int len) {
  * ============================================================ */
 typedef enum {
     T_LPAREN, T_RPAREN, T_LBRACE, T_RBRACE, T_LBRACKET, T_RBRACKET,
-    T_COMMA, T_COLON, T_COLONCOLON, T_DOT, T_DOTDOT, T_PIPE, T_QUESTION, T_ARROW,
+    T_COMMA, T_COLON, T_DOT, T_DOTDOT, T_PIPE, T_QUESTION, T_ARROW,
     T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT,
     T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ,
     T_EQ, T_EQEQ, T_BANGEQ, T_LT, T_LE, T_GT, T_GE,
@@ -1151,7 +1153,7 @@ static Token lex(void) {
     case '[': return make(T_LBRACKET);
     case ']': return make(T_RBRACKET);
     case ',': return make(T_COMMA);
-    case ':': return make(lmatch(':') ? T_COLONCOLON : T_COLON);
+    case ':': return make(T_COLON);
     case '%': return make(T_PERCENT);
     case '+': return make(lmatch('=') ? T_PLUSEQ : T_PLUS);
     case '-':
@@ -1658,19 +1660,19 @@ static void map_lit(bool ca) {
     op16(OP_MAP, n);
 }
 
-/* ---------- agent 호출 ----------
- *   agent(이름)::유형 { 프롬프트 }
- *   agent()::유형 { ... }   agent::유형 { ... }     기본(처음 선언한) 에이전트
- *   agent(이름) { ... }                             유형을 생략하면 string
- * 중괄호 안은 코드가 아니라 글이다. 여러 줄을 쓸 수 있고 공통 들여쓰기는 걷어낸다.
- * ${식}은 그 자리에 식의 값을 넣는다 (리스트와 맵은 JSON으로).
- * 짝이 맞는 { }는 그대로 쓸 수 있고, 짝이 안 맞는 중괄호나 글자 그대로의 ${ 는 \{ \} \$ 로 적는다. */
+// ---------- agent 호출 ----------
+//   agent(이름) -> 유형 /* 프롬프트 */
+//   agent() -> 유형 /* ... */   agent -> 유형 /* ... */     기본(처음 선언한) 에이전트
+//   agent(이름) /* ... */                                   유형을 생략하면 string
+// 프롬프트는 주석 모양의 블록에 적는다. 코드가 아니라 글이며, 여러 줄을 쓸 수 있고
+// 공통 들여쓰기는 걷어낸다. ${식}은 그 자리에 식의 값을 넣는다 (리스트와 맵은 JSON으로).
+// 글자 그대로의 ${ 는 \$ 로, 블록을 닫지 않는 */ 는 \*/ 로 적는다.
 
 /* 프롬프트의 앞뒤 빈 줄과 공통 들여쓰기를 걷어낸다. '\0'은 ${식}이 들어갈 자리 표시 */
 static void prompt_dedent(Buf *raw, Buf *out) {
     const char *s = raw->p ? raw->p : "";
     int n = raw->len, i = 0, min = -1;
-    bool inline_first = true;                   /* 첫 줄이 '{'와 같은 줄에서 시작하는지 */
+    bool inline_first = true;                   /* 첫 줄이 블록을 연 줄에서 시작하는지 */
     while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n')) n--;
     for (;;) {
         int j = i;
@@ -1698,17 +1700,18 @@ static void prompt_dedent(Buf *raw, Buf *out) {
 }
 
 /* 프롬프트 블록을 읽어 조각들을 스택에 올리는 코드를 만든다: 글, 식, 글, 식, ..., 글.
- * 들어올 때 P.cur는 '{'이고 렉서는 그 바로 뒤에 있다. 조각 수를 돌려준다. */
+ * 들어올 때 P.cur는 여는 표시의 '/'이고 렉서는 그 뒤의 '*'에 있다. 조각 수를 돌려준다. */
 #define PROMPT_EXPRS_MAX 120
 static int prompt_body(void) {
     Token open = P.cur;
     Buf raw = {0}, text = {0};
-    int consts[PROMPT_EXPRS_MAX + 1], n = 0, depth = 0;
+    int consts[PROMPT_EXPRS_MAX + 1], n = 0;
     bool closed = false;
 
+    L.cur++;                                    /* 여는 표시의 '*' */
     while (*L.cur) {
         char c = *L.cur;
-        if (c == '\\' && (L.cur[1] == '{' || L.cur[1] == '}' || L.cur[1] == '$')) {
+        if (c == '\\' && (L.cur[1] == '$' || L.cur[1] == '*')) {
             buf_add(&raw, L.cur + 1, 1);
             L.cur += 2;
             continue;
@@ -1724,18 +1727,12 @@ static int prompt_body(void) {
             if (!check(T_RBRACE)) { error_cur("${식}은 '}'로 닫아야 합니다"); break; }
             continue;                           /* 렉서는 닫는 '}' 바로 뒤에 있다 */
         }
-        if (c == '}') {
-            if (depth == 0) { L.cur++; closed = true; break; }
-            depth--;
-        } else if (c == '{') {
-            depth++;
-        } else if (c == '\n') {
-            L.line++;
-        }
+        if (c == '*' && L.cur[1] == '/') { L.cur += 2; closed = true; break; }
+        if (c == '\n') L.line++;
         buf_add(&raw, &c, 1);
         L.cur++;
     }
-    if (!closed) error_at(&open, "프롬프트 블록이 닫히지 않았습니다 ('}'가 필요합니다)");
+    if (!closed) error_at(&open, "프롬프트 블록이 닫히지 않았습니다 ('*/'가 필요합니다)");
     consts[n] = make_const(NIL_V);
     op16(OP_CONST, consts[n++]);
 
@@ -1753,8 +1750,8 @@ static int prompt_body(void) {
     free(raw.p);
     free(text.p);
 
-    if (closed) {                               /* 닫는 '}'를 지난 것으로 하고 다음 토큰을 읽는다 */
-        P.cur = (Token){T_RBRACE, L.cur - 1, 1, L.line};
+    if (closed) {                               /* 닫는 표시를 지난 것으로 하고 다음 토큰을 읽는다 */
+        P.cur = (Token){T_SLASH, L.cur - 2, 2, L.line};
         advance();
     } else if (!*L.cur) {
         P.cur = (Token){T_EOF, L.cur, 0, L.line};
@@ -1780,15 +1777,15 @@ static void agent_call(bool ca) {
     if (nagents == 0) error("선언한 에이전트가 없습니다. 파일 맨 위에 'agent claude'처럼 선언하세요");
 
     Value ty = NIL_V;
-    if (match(T_COLONCOLON)) {
+    if (match(T_ARROW)) {
         ty = parse_type();
         Buf sb = {0};                           /* 에이전트가 돌려줄 수 있는 유형인지 미리 확인 */
         const char *e = type_schema(&sb, ty, 0);
         free(sb.p);
         if (e) error(e);
     }
-    if (!check(T_LBRACE)) {
-        error_cur("프롬프트를 담은 '{ ... }'가 필요합니다:  agent(이름)::유형 { 프롬프트 }");
+    if (!check(T_SLASH) || *L.cur != '*' || L.cur != P.cur.start + 1) {
+        error_cur("프롬프트 블록이 필요합니다:  agent(이름) -> 유형 /* 프롬프트 */");
         return;
     }
     emit_const(NATIVE_V(n_agent));
@@ -2030,7 +2027,7 @@ static void let_decl(void) {
  *   공통: cmd, args, model, system, dir      claude 전용: tools, permission, bare */
 static bool agents_open;            /* 아직 agent 선언을 받을 수 있는지 */
 
-/* 'agent' 뒤에 이름이 오면 선언, '(' '::' '{' 가 오면 호출이다 (P.cur가 agent일 때 그 뒤를 엿본다) */
+/* 'agent' 뒤에 이름이 오면 선언, '(' '->' '/' 가 오면 호출이다 (P.cur가 agent일 때 그 뒤를 엿본다) */
 static bool agent_is_decl(void) {
     const char *p = L.cur;
     while (*p == ' ' || *p == '\t') p++;
@@ -2863,6 +2860,17 @@ static bool n_input(int argc, Value *a, Value *out) {
 }
 
 
+/* gc(): 지금 바로 가비지 컬렉션을 실행하고, 해제한 바이트 수를 돌려준다.
+ * 인자와 실행 중인 값은 모두 스택에 있으므로(호출 전에 SYNC) 여기서 수집해도 안전하다. */
+static bool n_gc(int argc, Value *a, Value *out) {
+    (void)a;
+    NEED_ARGS("gc", 0);
+    size_t before = bytes_alloc;
+    collect();
+    *out = NUM_V((double)(before - bytes_alloc));
+    return true;
+}
+
 static bool n_to_json(int argc, Value *a, Value *out) {
     NEED_ARGS("to_json", 1);
     Buf b = {0};
@@ -2881,7 +2889,7 @@ static bool n_from_json(int argc, Value *a, Value *out) {
 }
 
 /* ---------- AI 에이전트 호출 ----------
- * agent(이름)::유형 { 프롬프트 } 는 n_agent(에이전트 번호, 유형, 프롬프트 조각...) 호출로 컴파일된다.
+ * agent 호출은 n_agent(에이전트 번호, 유형, 프롬프트 조각...) 호출로 컴파일된다.
  * 유형이 없거나 string이면 답을 문자열 그대로 돌려주고, 그 밖에는 유형을 JSON Schema로 바꿔
  * 에이전트에 넘긴 뒤 돌아온 값이 유형과 맞는지 한 번 더 검사한다.
  * 에이전트는 모두 명령줄 프로그램으로 실행한다. 셸을 거치지 않으므로 프롬프트에 어떤 글자가 있어도 안전하다. */
@@ -3202,16 +3210,17 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-d") == 0) dump = true;
         else if (strcmp(argv[i], "--gc-stress") == 0) gc_stress = true;
+        else if (strcmp(argv[i], "--manual-gc") == 0) gc_manual = true;
         else path = argv[i];
     }
-    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] 파일.myn\n"); return 64; }
+    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] [--manual-gc] 파일.myn\n"); return 64; }
 
     static const struct { const char *name; NativeFn fn; } natives[] = {
         {"clock", n_clock}, {"sqrt", n_sqrt}, {"floor", n_floor}, {"len", n_len},
         {"push", n_push}, {"pop", n_pop}, {"remove", n_remove}, {"keys", n_keys},
         {"values", n_values}, {"str", n_str}, {"num", n_num}, {"type", n_type},
         {"join", n_join}, {"split", n_split}, {"input", n_input},
-        {"to_json", n_to_json}, {"from_json", n_from_json},
+        {"to_json", n_to_json}, {"from_json", n_from_json}, {"gc", n_gc},
     };
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);
 
