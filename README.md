@@ -28,7 +28,7 @@ cc -O2 -o myna myna.c -lm
 ./myna --gc-stress examples/demo.myn # 객체를 만들 때마다 GC 실행 (검증용)
 ./myna --manual-gc examples/demo.myn # GC를 자동으로 돌리지 않고 gc()를 부를 때만 실행
 ./myna 스크립트.myn 가 나 3            # 스크립트 이름 뒤는 스크립트의 인자: args()
-./myna --log 실행.log 스크립트.myn     # log()가 쓸 로그 파일 지정
+./myna --log 실행.log 스크립트.myn     # 로그 파일 지정 (기본: 스크립트.log)
 ```
 
 ## 입력, 로그, 멈춤
@@ -37,7 +37,7 @@ cc -O2 -o myna myna.c -lm
 let 인자 = args()                 # 실행할 때 준 인자들. ./myna a.myn 가 3  →  ["가", "3"]
 let 이름 = input("이름: ")         # 실행 중에 한 줄 입력받기 (언제나 문자열)
 let 나이 = int(input("나이: "))    # 입력은 문자열이므로 숫자는 바꿔서 쓴다
-log("시작", 이름, 나이)            # 로그 파일에 한 줄 덧붙이기
+log("시작", 이름, 나이)            # 화면 없이 로그 파일에만 한 줄 남기기
 sleep(1.5)                        # 1.5초 멈춤
 ```
 
