@@ -1,67 +1,67 @@
-# Myna 가이드
+# Myna guide
 
-Myna를 처음 쓰는 사람을 위한 안내서입니다. 위에서부터 차례로 따라 하면 됩니다.
-규칙만 빠르게 찾아보려면 [문법 정리](grammar.md)를 보세요.
+This is a guide for people using Myna for the first time. Work through it in order from the top.
+To look up just the rules quickly, see the [grammar reference](grammar.md).
 
-## 1. Myna는 어떤 언어인가
+## 1. What kind of language is Myna
 
-Myna는 **AI 에이전트에게 묻는 일을 코드 한 줄로 쓰는** 작은 스크립트 언어입니다.
-에이전트의 답을 글이 아니라 숫자, 리스트, 맵 같은 값으로 바로 받아서 계산과 조건에 씁니다.
+Myna is a small scripting language where **asking an AI agent takes one line of code**.
+The agent's answer arrives not as prose but as a value such as a number, a list, or a map, ready to use in calculations and conditions.
 
 ```myna
 agent claude
 
-let 리뷰 = "배송은 느렸지만 품질은 최고예요"
-let 감정 = ask() -> ["긍정", "부정", "중립"] /* 이 리뷰의 감정은? ${리뷰} */
-if 감정 == "긍정" { print("좋은 리뷰") }
+let review = "Shipping was slow, but the quality is the best"
+let sentiment = ask() -> ["positive", "negative", "neutral"] /* What is the sentiment of this review? ${review} */
+if sentiment == "positive" { print("Good review") }
 ```
 
-에이전트는 컴퓨터에 설치된 명령줄 프로그램(Claude Code, Codex CLI, Gemini CLI 등)을 실행하는 방식으로 부릅니다.
-Myna는 API 키를 다루지 않고, 로그인은 각 프로그램이 맡습니다.
+Agents are called by running command-line programs installed on your computer (Claude Code, Codex CLI, Gemini CLI, and so on).
+Myna does not handle API keys; each program takes care of its own login.
 
-## 2. 설치와 첫 실행
+## 2. Installing and the first run
 
-C 컴파일러만 있으면 됩니다.
+All you need is a C compiler.
 
 ```sh
 cc -O2 -o myna myna.c -lm
 ```
 
-`안녕.myn` 파일을 만들고:
+Create a file named `hello.myn`:
 
 ```myna
-print("안녕, Myna!")
+print("Hello, Myna!")
 ```
 
-실행합니다.
+And run it.
 
 ```sh
-./myna 안녕.myn
+./myna hello.myn
 ```
 
-기본 규칙은 세 가지입니다.
+There are three basic rules.
 
-- 한 줄에 한 문장을 씁니다. 세미콜론은 없습니다.
-- `#`부터 줄 끝까지는 주석입니다.
-- 이름(변수, 함수)은 한글로 지을 수 있습니다.
+- Write one statement per line. There are no semicolons.
+- From `#` to the end of the line is a comment.
+- Names (variables, functions) can be written in Korean.
 
-## 3. 값과 변수
+## 3. Values and variables
 
-변수는 `let`으로 만듭니다.
+Variables are made with `let`.
 
 ```myna
-let 나이 = 29
-let 키 = 171.5
-let 이름 = "민지"
-let 학생 = true
-let 없음 = nil
+let age = 29
+let height = 171.5
+let name = "Minji"
+let student = true
+let nothing = nil
 
-나이 = 30            # 값 바꾸기
-나이 += 1            # += -= *= /=
-print(나이, 키, 이름, 학생, 없음)
+age = 30             # change the value
+age += 1             # += -= *= /=
+print(age, height, name, student, nothing)
 ```
 
-계산과 비교는 익숙한 모양입니다.
+Arithmetic and comparison look the way you expect.
 
 ```myna
 print(7 + 2, 7 - 2, 7 * 2, 7 / 2, 7 % 2)     # 9 5 14 3.5 1
@@ -69,138 +69,138 @@ print(1 < 2, 1 == 1, 1 != 2)                 # true true true
 print(true and false, true or false, not true)
 ```
 
-값의 종류를 바꿀 때는 유형 이름을 함수처럼 부릅니다.
+To change the kind of a value, call the type name like a function.
 
 ```myna
 print(int("42") + 1)          # 43
 print(number("3.5") * 2)      # 7
-print(string(29) + "살")      # 29살
+print(string(29) + " years")  # 29 years
 print(int(7.9), bool(0))      # 7 true
-print(number("글자"))         # nil — 숫자로 읽을 수 없으면 nil
+print(number("abc"))          # nil — nil when it cannot be read as a number
 ```
 
-## 4. 문자열
+## 4. Strings
 
-문자열은 큰따옴표로 적습니다. `${ }` 안에 식을 쓰면 그 자리에 값이 들어갑니다.
+Strings are written in double quotes. An expression inside `${ }` puts its value at that spot.
 
 ```myna
-let 이름 = "민지"
-let 점수 = [90, 85]
-print("이름: ${이름}, 평균: ${(점수[0] + 점수[1]) / 2}")
-print("글자 그대로: \${이름}")
-print("줄\n바꿈", "따옴표 \"안\"")
+let name = "Minji"
+let scores = [90, 85]
+print("name: ${name}, average: ${(scores[0] + scores[1]) / 2}")
+print("literally: \${name}")
+print("line\nbreak", "quotes \"inside\"")
 ```
 
-자주 쓰는 문자열 도구입니다.
+These are the string tools you will use most.
 
 ```myna
-let 글 = "사과,배,감"
-print(len(글))                       # 6 (글자 수)
-print(split(글, ","))                # ["사과", "배", "감"]
+let text = "crème,brûlée"
+print(len(text))                     # 12 (number of characters)
+print(split(text, ","))              # ["crème", "brûlée"]
 print(string(["a", "b"], "-"))       # a-b
-print("배" in 글)                    # true
-for 글자 in "가나" { print(글자) }
-print(list("가나"))                  # ["가", "나"]
+print("brûlée" in text)              # true
+for ch in "éü" { print(ch) }
+print(list("éü"))                    # ["é", "ü"]
 ```
 
-## 5. 리스트
+## 5. Lists
 
-리스트는 값을 순서대로 담습니다. 자리 번호는 0부터 셉니다.
+A list holds values in order. Indexes count from 0.
 
 ```myna
-let 과일 = ["사과", "배", "감"]
-print(과일[0], 과일[-1])       # 사과 감  (-1은 뒤에서 첫 번째)
-print(과일[9])                 # nil — 없는 자리는 nil
-과일[0] = "포도"               # 있는 자리의 값 바꾸기
-print(len(과일), "배" in 과일)
+let fruits = ["apple", "pear", "fig"]
+print(fruits[0], fruits[-1])   # apple fig  (-1 is the first from the end)
+print(fruits[9])               # nil — a slot that does not exist is nil
+fruits[0] = "grape"            # change the value of an existing slot
+print(len(fruits), "pear" in fruits)
 ```
 
-리스트를 바꿀 때는 `리스트.이름(...)` 모양의 메서드를 씁니다.
+To change a list, use methods of the form `list.name(...)`.
 
 ```myna
-let 줄 = [3, 1, 2]
-줄.push(5)                 # 뒤에 더하기            [3, 1, 2, 5]
-줄.push([7, 1])            # 리스트의 원소들을 잇기  [3, 1, 2, 5, 7, 1]
-print(줄.pop())            # 뒤에서 빼기 → 1
-print(줄.shift())          # 앞에서 빼기 → 3
-줄.remove(5)               # 값이 5인 원소를 모두 빼기
-줄.sort()                  # 작은 값부터 정렬
-print(줄)                  # [1, 2, 7]
+let queue = [3, 1, 2]
+queue.push(5)              # append to the end                [3, 1, 2, 5]
+queue.push([7, 1])         # append the elements of a list    [3, 1, 2, 5, 7, 1]
+print(queue.pop())         # remove from the end → 1
+print(queue.shift())       # remove from the front → 3
+queue.remove(5)            # remove every element whose value is 5
+queue.sort()               # sort from the smallest value
+print(queue)               # [1, 2, 7]
 ```
 
-알아둘 점:
+Things to know:
 
-- `+`로 리스트를 합칠 수 없습니다. `push`를 씁니다.
-- `push`에 리스트를 주면 그 안의 원소들이 하나씩 들어갑니다. 리스트를 통째로 원소 하나로 넣으려면 한 번 더 감쌉니다: `표.push([[1, 2]])`.
-- 빈 리스트에서 `pop()`이나 `shift()`를 하면 `nil`입니다.
+- You cannot join lists with `+`. Use `push`.
+- When `push` is given a list, the elements inside go in one by one. To put the whole list in as a single element, wrap it once more: `table.push([[1, 2]])`.
+- `pop()` or `shift()` on an empty list gives `nil`.
 
-## 6. 맵
+## 6. Maps
 
-맵은 키와 값을 짝지어 담습니다. 글자 키는 따옴표를 붙입니다.
+A map holds keys paired with values. Literal text keys take quotes.
 
 ```myna
-let 사람 = {"이름": "민지", "나이": 29}
-print(사람["이름"])            # 민지
-print(사람["주소"])            # nil — 없는 키는 nil
-사람["도시"] = "서울"          # 넣기 (있는 키면 값을 바꾼다)
-사람["나이"] += 1
-print("나이" in 사람, len(사람))
+let person = {"name": "Minji", "age": 29}
+print(person["name"])          # Minji
+print(person["address"])       # nil — a missing key is nil
+person["city"] = "Seoul"       # put a value in (if the key exists, its value changes)
+person["age"] += 1
+print("age" in person, len(person))
 ```
 
-**따옴표 없는 이름은 변수**입니다. 키를 변수에 담아 쓸 수 있습니다.
+**An unquoted name is a variable.** You can keep a key in a variable and use it.
 
 ```myna
-let 과목 = "수학"
-let 성적 = {"국어": 90, 과목: 85}     # 변수 '과목'의 값 "수학"이 키
-print(성적[과목], 성적["수학"])       # 85 85
+let subject = "math"
+let grades = {"Korean": 90, subject: 85}   # the value of the variable 'subject', "math", is the key
+print(grades[subject], grades["math"])     # 85 85
 ```
 
-맵의 메서드는 리스트와 같은 이름입니다.
+Map methods have the same names as list methods.
 
 ```myna
-let 설정 = {"색": "파랑", "크기": 10}
-설정.push({"크기": 20, "굵게": true})      # 맵 합치기. 같은 키는 뒤의 값
-설정.remove("굵게")                        # 키로 빼기
-설정.remove(["없는키", "색"])              # 여러 키 빼기. 없는 키는 넘어간다
-print(설정)                                # {"크기": 20}
+let settings = {"color": "blue", "size": 10}
+settings.push({"size": 20, "bold": true})  # merge maps. For equal keys, the later value wins
+settings.remove("bold")                    # remove by key
+settings.remove(["missing_key", "color"])  # remove several keys. Missing keys are skipped
+print(settings)                            # {"size": 20}
 
-let 점수 = {"민지": 90, "가람": 75, "하늘": 82}
-점수.sort()                    # 키로 정렬
-print(점수)
-점수.sort_by_value()           # 값으로 정렬
-print(점수)
-print(list(점수))              # 키 목록
+let scores = {"Minji": 90, "Garam": 82, "Haneul": 75}
+scores.sort()                  # sort by key
+print(scores)
+scores.sort_by_value()         # sort by value
+print(scores)
+print(list(scores))            # the list of keys
 ```
 
-`if`, `list`, `string` 같은 예약어와 같은 글자는 키로 쓸 수 없습니다.
+Text that matches a reserved word, such as `if`, `list`, or `string`, cannot be used as a key.
 
-## 7. 조건과 반복
+## 7. Conditions and loops
 
 ```myna
-let 점수 = 82
-if 점수 >= 90 {
-  print("우수")
-} else if 점수 >= 80 {
-  print("보통")
+let score = 82
+if score >= 90 {
+  print("excellent")
+} else if score >= 80 {
+  print("average")
 } else {
-  print("노력")
+  print("needs work")
 }
 ```
 
-`for`는 범위, 리스트, 맵, 문자열을 돕니다.
+`for` goes over a range, a list, a map, or a string.
 
 ```myna
 for i in 0..3 { print(i) }                    # 0 1 2
 
-let 과일 = ["사과", "배"]
-for 이름 in 과일 { print(이름) }
-for i in 0..len(과일) { print(i, 과일[i]) }
+let fruits = ["apple", "pear"]
+for name in fruits { print(name) }
+for i in 0..len(fruits) { print(i, fruits[i]) }
 
-let 값 = {"가": 1, "나": 2}
-for 키 in 값 { print(키, 값[키]) }            # 맵은 키를 돈다
+let values = {"a": 1, "b": 2}
+for key in values { print(key, values[key]) } # a map goes over its keys
 ```
 
-`while`은 조건이 참인 동안 반복합니다. `break`로 나가고 `continue`로 다음 차례로 넘어갑니다.
+`while` repeats as long as the condition is true. `break` leaves the loop and `continue` moves on to the next round.
 
 ```myna
 let n = 0
@@ -212,155 +212,155 @@ while true {
 }
 ```
 
-## 8. 함수와 유형
+## 8. Functions and types
 
 ```myna
-fn 더하기(a, b) {
+fn add(a, b) {
   return a + b
 }
-print(더하기(1, 2))
+print(add(1, 2))
 ```
 
-인자와 결과에 유형을 적어 두면 실행 중에 검사합니다. 적지 않은 곳은 검사하지 않습니다.
+If you write types on the parameters and the result, they are checked at run time. Places you do not annotate are not checked.
 
 ```myna
-fn 평균(점수들: [number]) -> number {
-  let 합 = 0
-  for 점 in 점수들 { 합 += 점 }
-  return 합 / len(점수들)
+fn average(points: [number]) -> number {
+  let sum = 0
+  for p in points { sum += p }
+  return sum / len(points)
 }
 
-let 이름: string = "민지"
-let 나이: int? = nil                  # int 또는 nil
-print(평균([90, 85.5]), 이름, 나이)
+let name: string = "Minji"
+let age: int? = nil                   # int or nil
+print(average([90, 85.5]), name, age)
 ```
 
-| 유형 표기 | 뜻 |
+| Type annotation | Meaning |
 |---|---|
-| `int` `number` `string` `bool` `any` `list` `map` `fn` | 기본 유형 |
-| `[string]` | 문자열의 리스트 |
-| `{이름: string, 나이: int}` | 그 키들을 가진 맵 (유형에서는 키에 따옴표를 붙이지 않는다) |
-| `["긍정", "부정"]` | 이 문자열들 중 하나 |
-| `int?` | `int` 또는 `nil` |
+| `int` `number` `string` `bool` `any` `list` `map` `fn` | Basic types |
+| `[string]` | A list of strings |
+| `{name: string, age: int}` | A map that has those keys (in a type, keys do not take quotes) |
+| `["positive", "negative"]` | One of these strings |
+| `int?` | `int` or `nil` |
 
-유형이 맞지 않으면 실행이 멈추고 무엇이 틀렸는지 알려줍니다.
+If a type does not match, the run stops and tells you what was wrong.
 
-## 9. 에이전트에게 묻기
+## 9. Asking an agent
 
-### 선언
+### Declaration
 
-쓸 에이전트를 **파일 맨 위에** 선언합니다. 처음 선언한 것이 기본 에이전트입니다.
+Declare the agents you use **at the top of the file**. The first one declared is the default agent.
 
 ```myna
 agent claude                                             # Claude Code
-agent 검토자 = claude {model: "sonnet", tools: ["Read", "Grep"], dir: "."}
-agent 코덱스 = codex                                      # Codex CLI
-agent 제미니 = gemini                                     # Gemini CLI
-agent 내것 = cli {cmd: "my-agent", args: ["--quiet"]}     # 그 밖의 프로그램
+agent reviewer = claude {model: "sonnet", tools: ["Read", "Grep"], dir: "."}
+agent coder = codex                                      # Codex CLI
+agent gem = gemini                                       # Gemini CLI
+agent mine = cli {cmd: "my-agent", args: ["--quiet"]}    # any other program
 ```
 
-옵션은 `cmd`(실행 파일), `args`, `model`, `system`(시스템 프롬프트), `dir`(작업 폴더)이고,
-`claude`에는 `tools`, `permission`, `bare`가 더 있습니다.
+The options are `cmd` (the executable), `args`, `model`, `system` (system prompt), and `dir` (working folder),
+and `claude` also has `tools`, `permission`, and `bare`.
 
-### 호출
+### Calling
 
-`ask(이름) -> 유형 /* 프롬프트 */` 모양으로 부릅니다.
+Call in the form `ask(name) -> type /* prompt */`.
 
 ```myna
 agent claude
 
-let 답 = ask() /* 바다가 파란 이유를 한 문장으로 */         # 문자열로 받는다
-let 합 = ask() -> int /* 1부터 100까지 3의 배수의 합은? */
-print(합 + 1)                                               # 진짜 숫자라서 바로 계산
+let answer = ask() /* Why the sea is blue, in one sentence */    # received as a string
+let sum = ask() -> int /* What is the sum of the multiples of 3 from 1 to 100? */
+print(sum + 1)                                                   # a real number, so you can compute right away
 
-let 일정 = ask(claude) -> [{시간: string, 장소: string}] /*
-  다음 메모에서 일정을 뽑아줘.
+let schedule = ask(claude) -> [{time: string, place: string}] /*
+  Pull the appointments out of the following memo.
 
-  내일 10시 회의실 A, 오후 3시 카페
+  Tomorrow 10 o'clock meeting room A, 3 in the afternoon at the cafe
 */
-for 항목 in 일정 { print(항목["시간"], 항목["장소"]) }
+for item in schedule { print(item["time"], item["place"]) }
 ```
 
-- `ask()`처럼 이름을 비우면 기본 에이전트에게 묻습니다.
-- `-> 유형`을 적으면 그 모양의 값으로 받고, 생략하면 문자열로 받습니다.
-- `/* */` 안은 주석이 아니라 에이전트에게 보낼 글입니다. 여러 줄을 쓸 수 있습니다.
-- 글 안의 `${식}`은 값으로 바뀝니다. 리스트와 맵은 JSON으로 들어갑니다.
-- `ask`는 값이 필요한 자리 어디에나 쓸 수 있습니다: `if ask() -> bool /* ... */ { ... }`.
+- If you leave the name empty, as in `ask()`, the default agent is asked.
+- If you write `-> type`, you receive a value of that shape; if you omit it, you receive a string.
+- What is inside `/* */` is not a comment but the text sent to the agent. It can span multiple lines.
+- `${expr}` inside the text is replaced by its value. Lists and maps go in as JSON.
+- `ask` can be used anywhere a value is needed: `if ask() -> bool /* ... */ { ... }`.
 
-함수로 감싸 두면 쓰기 편합니다.
+Wrapping a call in a function makes it handy to use.
 
 ```myna
 agent claude
 
-fn 요약(글: string) -> [string] {
+fn summarize(text: string) -> [string] {
   return ask() -> [string] /*
-    다음 글의 핵심을 세 줄 이내로 뽑아줘.
+    Pull out the key points of the following text in at most three lines.
 
-    ${글}
+    ${text}
   */
 }
 ```
 
-### 설치 없이 시험하기
+### Trying it without installing anything
 
-저장소에 가짜 에이전트가 들어 있습니다. 진짜 에이전트 없이 흐름을 시험할 때 씁니다.
-
-```myna
-agent 모의 = claude {cmd: "test/mock_claude.py"}
-print(ask() -> int /* 아무 숫자 */)
-```
-
-## 10. 입력, 인자, 로그
+The repository includes mock agents. Use them to try out the flow without a real agent.
 
 ```myna
-let 인자 = args()                    # ./myna 파일.myn 가 3  →  ["가", "3"]
-let 이름 = input("이름: ")           # 한 줄 입력받기. 언제나 문자열
-let 나이 = int(input("나이: "))      # 숫자는 바꿔서 쓴다
-log("받은 값", 이름, 나이)           # 화면 없이 로그 파일에만 남기기
-sleep(0.5)                           # 0.5초 멈춤
+agent mock = claude {cmd: "test/mock_claude.py"}
+print(ask() -> int /* any number */)
 ```
 
-실행하는 동안 화면에 나온 것은 **로그 파일에도 자동으로 남습니다.**
-로그 파일은 스크립트 옆에 같은 이름으로 생기고(`a.myn` → `a.log`), `--log`로 바꿀 수 있습니다.
+## 10. Input, arguments, and logging
+
+```myna
+let argv = args()                    # ./myna file.myn a 3  →  ["a", "3"]
+let name = input("Name: ")           # read one line. Always a string
+let age = int(input("Age: "))        # convert it to use it as a number
+log("received", name, age)           # write to the log file only, not to the screen
+sleep(0.5)                           # pause for 0.5 seconds
+```
+
+Everything that appears on the screen during a run is **also written to the log file automatically.**
+The log file is created next to the script under the same name (`a.myn` → `a.log`), and you can change it with `--log`.
 
 ```sh
-./myna --log 실행.log 스크립트.myn 인자1 인자2
+./myna --log run.log script.myn arg1 arg2
 ```
 
 ```
-# 스크립트.myn
+# script.myn
 
-(2026-01-02 03:04:05 시작)
+(2026-01-02 03:04:05 start)
 
-이름: 민지
-받은 값 민지 29
-[ask] claude: 다음 글의 핵심을 세 줄 이내로 뽑아줘. …
-[answer] claude: ["첫째", "둘째"]
+Name: Minji
+received Minji 29
+[ask] claude: Pull out the key points of the following text in at most three lines. …
+[answer] claude: ["first", "second"]
 
-(2026-01-02 03:04:12 종료)
+(2026-01-02 03:04:12 end)
 ```
 
-- `print` 출력, `input`의 안내 글과 입력, 오류 메시지는 화면에 나온 그대로 남습니다.
-- 에이전트에 보낸 프롬프트는 `[ask]`로 100자까지, 돌아온 결과는 `[answer]`로 남습니다.
-- 실행할 때마다 지우지 않고 뒤에 이어 씁니다.
+- `print` output, the prompt text and input of `input`, and error messages are recorded exactly as they appeared on screen.
+- A prompt sent to an agent is recorded as `[ask]`, up to 100 characters, and the returned result as `[answer]`.
+- The file is not cleared on each run; new output is appended to the end.
 
-## 11. 변수 해제
+## 11. Freeing variables
 
-큰 값을 다 썼으면 `free`로 변수를 없앨 수 있습니다.
+When you are done with a large value, you can remove the variable with `free`.
 
 ```myna
-let 로그 = []
-for i in 0..1000 { 로그.push("줄 ${i}") }
-let 개수 = len(로그)
-free 로그                # 여기서부터 '로그'는 없는 변수
-gc()                     # 바로 메모리를 돌려받고 싶을 때
-print(개수)
+let lines = []
+for i in 0..1000 { lines.push("line ${i}") }
+let count = len(lines)
+free lines               # from here on, 'lines' is no longer a variable
+gc()                     # when you want the memory back right away
+print(count)
 ```
 
-`free`를 쓰지 않아도 블록 안에서 만든 변수는 블록이 끝나면 사라집니다.
+Even without `free`, variables made inside a block disappear when the block ends.
 
-## 12. 더 보기
+## 12. See also
 
-- [`examples/sample.myn`](../examples/sample.myn) — 이 가이드의 내용을 한 프로그램에 모은 성적표 예제
-- [`examples/features.myn`](../examples/features.myn) — 기능별 짧은 예
-- [문법 정리](grammar.md) — 모든 규칙을 표로 모은 문서
+- [`examples/sample.myn`](../examples/sample.myn) — a report card example that gathers what this guide covers into one program
+- [`examples/features.myn`](../examples/features.myn) — short examples for each feature
+- [grammar reference](grammar.md) — every rule collected in tables

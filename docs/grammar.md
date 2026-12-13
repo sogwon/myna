@@ -1,268 +1,268 @@
-# Myna 문법
+# Myna grammar
 
-Myna 언어의 전체 문법 정리입니다. 처음 배우는 사람은 [가이드](guide.md)부터 보세요. 설치와 실행 방법, 구현 설명은 [README](../README.md)에 있습니다.
+This is the complete grammar of the Myna language. If you are new, start with the [guide](guide.md). Installation, how to run, and notes on the implementation are in the [README](../README.md).
 
-## 1. 기본 규칙
+## 1. Basic rules
 
-- 한 줄에 한 문장, 세미콜론 없음. 블록은 `{ }`.
-- 주석은 `#`부터 줄 끝까지.
-- 식별자는 한글을 쓸 수 있습니다.
-- 호출은 반드시 괄호를 붙입니다: `f(x)`, `print(a, b)`, `ask()`.
+- One statement per line, no semicolons. Blocks use `{ }`.
+- A comment runs from `#` to the end of the line.
+- Identifiers can be written in Korean.
+- Calls always take parentheses: `f(x)`, `print(a, b)`, `ask()`.
 
-## 2. 예약어
+## 2. Reserved words
 
-| 구분 | 예약어 |
+| Group | Reserved words |
 |---|---|
-| 선언·해제 | `agent` `let` `fn` `free` |
-| 흐름 | `if` `else` `while` `for` `in` `break` `continue` `return` |
-| 호출 | `ask` `print` |
-| 값 | `true` `false` `nil` |
-| 논리 | `and` `or` `not` |
-| 유형 | `int` `number` `string` `bool` `any` `list` `map` |
+| Declaring and freeing | `agent` `let` `fn` `free` |
+| Flow | `if` `else` `while` `for` `in` `break` `continue` `return` |
+| Calls | `ask` `print` |
+| Values | `true` `false` `nil` |
+| Logic | `and` `or` `not` |
+| Types | `int` `number` `string` `bool` `any` `list` `map` |
 
-예약어는 변수·함수 이름으로도, 맵의 키로도 쓸 수 없습니다.
+A reserved word cannot be used as a variable or function name, nor as a map key.
 
-## 3. 값
+## 3. Values
 
-| 종류 | 표기 |
+| Kind | Notation |
 |---|---|
-| 숫자 | `42`, `3.5`, `-1` |
-| 문자열 | `"글자"` — `${식}`으로 값 삽입, 글자 그대로의 `${`는 `\$` |
-| 불리언, 없음 | `true`, `false`, `nil` |
-| 리스트 | `[1, 2, 3]` |
-| 맵 | `{"이름": "민지", 1: "a", 변수: 85, "기말 " + 과목: 70}` |
-| 함수 | `fn`으로 선언한 일급 함수 (클로저 없음) |
+| Number | `42`, `3.5`, `-1` |
+| String | `"text"` — `${expr}` inserts a value; a literal `${` is `\$` |
+| Boolean, nothing | `true`, `false`, `nil` |
+| List | `[1, 2, 3]` |
+| Map | `{"name": "Minji", 1: "a", key_var: 85, "final " + subject: 70}` |
+| Function | A first-class function declared with `fn` (no closures) |
 
-맵의 키는 일반 식입니다. 글자 키는 따옴표를 붙이고, 따옴표 없는 이름은 변수로 읽습니다: `{과목: 85}`는 변수 `과목`의 값이 키입니다. 키가 될 수 있는 값은 문자열, 숫자, 불리언입니다.
+Map keys are ordinary expressions. Literal text keys take quotes, and an unquoted name is read as a variable: in `{subject: 85}` the key is the value of the variable `subject`. The values that can be keys are strings, numbers, and booleans.
 
-## 4. 변수
+## 4. Variables
 
 ```myna
 let x = 1
-let 이름: string = "민지"      # 유형 표기는 선택
+let name: string = "Minji"     # the type annotation is optional
 x = 2
 x += 1                         # += -= *= /=
-free x                         # 해제. free a, b도 가능
+free x                         # free it. free a, b works too
 ```
 
-- 해제한 변수를 쓰면 오류입니다(지역 변수는 컴파일 오류, 전역 변수는 실행 오류). `let`으로 새로 선언하면 다시 쓸 수 있습니다.
-- 지역 변수는 선언한 블록 안에서만 해제할 수 있습니다. 전역 변수는 어디서든 해제할 수 있습니다.
-- 함수는 해제할 수 없습니다.
-- `free`를 쓰지 않아도 지역 변수는 블록이 끝나면 사라집니다.
+- Using a freed variable is an error (a compile error for local variables, a runtime error for global variables). Declaring it again with `let` makes it usable again.
+- A local variable can be freed only inside the block where it was declared. Global variables can be freed anywhere.
+- Functions cannot be freed.
+- Even without `free`, local variables disappear when their block ends.
 
-## 5. 연산자
+## 5. Operators
 
-| 구분 | 연산자 |
+| Group | Operators |
 |---|---|
-| 산술 | `+` `-` `*` `/` `%`, 단항 `-` |
-| 문자열 잇기 | `"a" + 값` |
-| 비교 | `==` `!=` `<` `<=` `>` `>=` |
-| 논리 | `and` `or` `not` |
-| 포함 | `값 in 리스트`, `키 in 맵`, `글자 in 문자열` |
+| Arithmetic | `+` `-` `*` `/` `%`, unary `-` |
+| String concatenation | `"a" + value` |
+| Comparison | `==` `!=` `<` `<=` `>` `>=` |
+| Logic | `and` `or` `not` |
+| Membership | `value in list`, `key in map`, `character in string` |
 
-- `==`, `!=`는 리스트와 맵의 내용을 비교합니다(맵은 키 순서를 따지지 않음).
-- 리스트와 맵에는 `+`, `-`를 쓸 수 없습니다. 메서드로만 바꿉니다.
+- `==` and `!=` compare the contents of lists and maps (key order does not matter for maps).
+- `+` and `-` cannot be used on lists and maps. They are changed only through methods.
 
-## 6. 대괄호 접근
+## 6. Square-bracket access
 
-대괄호 안은 일반 식입니다. 리스트는 자리 번호(0부터), 맵은 키를 적습니다.
+What goes inside square brackets is an ordinary expression. For a list write the index (starting at 0), for a map write the key.
 
 ```myna
-m["이름"]                      # 글자 "이름"이 키
-xs[0]   xs[-1]                 # 숫자 그대로
-m[키변수]   xs[i]   xs[i + 1]  # 변수나 식의 값
-m["이름"] = "값"               # 쓰기. += 등도 가능
+m["name"]                      # the text "name" is the key
+xs[0]   xs[-1]                 # numbers as they are
+m[key_var]   xs[i]   xs[i + 1] # the value of a variable or an expression
+m["name"] = "value"            # writing. += and the like work too
 ```
 
-- `m[이름]`은 변수 `이름`의 값을 키로 씁니다. 글자 키는 따옴표를 붙입니다.
-- `m.이름` 표기는 없습니다. 키 자리에 `${ }`는 쓰지 않습니다(`${ }`는 문자열과 프롬프트 안에서만 씁니다).
-- 없는 자리를 읽으면 리스트도 맵도 `nil`입니다: `xs[99]`, `m["없는키"]`. 리스트의 없는 자리에 값을 넣는 것(`xs[99] = 1`)은 오류이고, 뒤에 더할 때는 `xs.push(값)`을 씁니다.
-- 문자열은 대괄호로 글자를 꺼낼 수 없습니다. `for 글자 in 문자열`이나 `list(문자열)`을 씁니다.
+- `m[name]` uses the value of the variable `name` as the key. Literal text keys take quotes.
+- There is no `m.name` notation. `${ }` is not used in key position (`${ }` is used only inside strings and prompts).
+- Reading a slot that does not exist gives `nil` for both lists and maps: `xs[99]`, `m["missing_key"]`. Putting a value into a list slot that does not exist (`xs[99] = 1`) is an error; to append, use `xs.push(value)`.
+- You cannot take a character out of a string with square brackets. Use `for character in string` or `list(string)`.
 
-## 7. 흐름 제어
+## 7. Flow control
 
 ```myna
-if 조건 { ... } else if 조건 { ... } else { ... }
-while 조건 { ... }
-for i in 0..10 { ... }         # 범위
-for x in 리스트 { ... }
-for k in 맵 { ... }            # 키를 돈다
-for c in "문자열" { ... }      # 글자를 돈다
+if condition { ... } else if condition { ... } else { ... }
+while condition { ... }
+for i in 0..10 { ... }         # a range
+for x in a_list { ... }
+for k in a_map { ... }         # goes over the keys
+for c in "string" { ... }      # goes over the characters
 break
 continue
 ```
 
-## 8. 함수
+## 8. Functions
 
 ```myna
-fn 더하기(a: int, b: int) -> int {     # 유형 표기는 선택
+fn add(a: int, b: int) -> int {        # type annotations are optional
   return a + b
 }
-print(더하기(1, 2))
+print(add(1, 2))
 ```
 
-## 9. 유형 표기
+## 9. Type annotations
 
-| 표기 | 뜻 |
+| Notation | Meaning |
 |---|---|
-| `int` `number` `string` `bool` `any` `list` `map` `fn` | 기본 유형 |
-| `[T]` | T의 리스트 |
-| `{키: T, ...}` | 그 키들을 가진 맵. 키는 이름 그대로 적는다: `{이름: string}`. 이름으로 적을 수 없는 키만 `{"기말 점수": int}` |
-| `["a", "b"]` | 이 문자열들 중 하나 (둘 이상 적는다) |
-| `T?` | T 또는 `nil` |
+| `int` `number` `string` `bool` `any` `list` `map` `fn` | Basic types |
+| `[T]` | A list of T |
+| `{key: T, ...}` | A map that has those keys. Keys are written as bare names: `{name: string}`. Only keys that cannot be written as a name take quotes: `{"final score": int}` |
+| `["a", "b"]` | One of these strings (write at least two) |
+| `T?` | T or `nil` |
 
-- 유형은 `let 이름: 유형`, 함수의 인자와 `-> 반환 유형`, `ask(...) -> 유형`에 적습니다.
-- 적은 곳만 실행 중에 검사합니다.
-- `"a"|"b"` 표기는 없습니다.
+- Types are written in `let name: type`, on function parameters and `-> return type`, and in `ask(...) -> type`.
+- Only the places you annotate are checked at run time.
+- There is no `"a"|"b"` notation.
 
-## 10. 유형 변환
+## 10. Type conversion
 
-유형 이름을 함수처럼 부르면 값을 그 유형으로 바꿉니다.
+Calling a type name like a function converts a value to that type.
 
-| 호출 | 결과 |
+| Call | Result |
 |---|---|
-| `string(값)` | 값을 글자로. `string(29)` → `"29"` |
-| `string(리스트, 구분자)` | 원소를 구분자로 이어서. `string(["a", "b"], ", ")` → `"a, b"` |
-| `number(값)` | 숫자로. 읽을 수 없는 문자열은 `nil`, `true`/`false`는 `1`/`0` |
-| `int(값)` | 정수로, 소수점 아래는 버림. `int("-2.9")` → `-2` |
-| `bool(값)` | `nil`과 `false`만 `false`, 나머지는 `true` (`0`과 `""`도 `true`) |
-| `list(값)` | 리스트는 복사, 문자열은 글자들, 맵은 키들 |
-| `map(값)` | 맵은 복사, `[[키, 값], ...]` 리스트는 맵으로 |
+| `string(value)` | The value as text. `string(29)` → `"29"` |
+| `string(list, separator)` | The elements joined with the separator. `string(["a", "b"], ", ")` → `"a, b"` |
+| `number(value)` | As a number. A string that cannot be read gives `nil`; `true`/`false` give `1`/`0` |
+| `int(value)` | As an integer, dropping the fractional part. `int("-2.9")` → `-2` |
+| `bool(value)` | Only `nil` and `false` are `false`; everything else is `true` (`0` and `""` are `true` too) |
+| `list(value)` | A list is copied, a string becomes its characters, a map becomes its keys |
+| `map(value)` | A map is copied, a `[[key, value], ...]` list becomes a map |
 
-- 바꿀 수 없는 종류의 값(`number([1])`, `list(3)` 등)은 실행 오류입니다.
-- 복사는 얕은 복사입니다.
-- `any`는 변환 함수가 없습니다. 괄호 없이 유형 이름만 쓰면 컴파일 오류입니다.
+- Values of a kind that cannot be converted (`number([1])`, `list(3)`, and so on) are a runtime error.
+- Copies are shallow.
+- `any` has no conversion function. Writing a type name alone, without parentheses, is a compile error.
 
-## 11. 리스트·맵 메서드
+## 11. List and map methods
 
-`대상.이름(인자)` 형태로만 부릅니다. 모두 대상을 그 자리에서 바꿉니다.
+They are called only in the form `target.name(args)`. All of them change the target in place.
 
-| 호출 | 하는 일 | 반환 |
+| Call | What it does | Returns |
 |---|---|---|
-| `xs.push(값)` | 뒤에 더하기 | `xs` |
-| `xs.push(리스트)` | 원소들을 뒤에 잇기 | `xs` |
-| `m.push(맵)` | 맵을 합치기. 같은 키는 뒤 맵의 값 | `m` |
-| `xs.remove(값)` | 그 값과 같은 원소를 모두 빼기 | `xs` |
-| `xs.remove([값, ...])` | 리스트에 든 값들을 모두 빼기 | `xs` |
-| `m.remove(키)` | 키로 키:값 삭제 | `m` |
-| `m.remove([키, ...])` | 리스트에 든 키들을 삭제 | `m` |
-| `xs.sort()` | 값으로 정렬 | `xs` |
-| `m.sort()` | 키로 정렬 | `m` |
-| `m.sort_by_value()` | 값으로 정렬 (리스트에서는 `sort()`와 같다) | `m` |
-| `xs.shift()` | 앞에서 빼기 (리스트만) | 뺀 값 (비었으면 `nil`) |
-| `xs.pop()` | 뒤에서 빼기 (리스트만) | 뺀 값 (비었으면 `nil`) |
+| `xs.push(value)` | Append to the end | `xs` |
+| `xs.push(list)` | Append the elements to the end | `xs` |
+| `m.push(map)` | Merge the map. For equal keys, the value from the later map wins | `m` |
+| `xs.remove(value)` | Remove every element equal to that value | `xs` |
+| `xs.remove([value, ...])` | Remove all of the values in the list | `xs` |
+| `m.remove(key)` | Delete the key:value pair by key | `m` |
+| `m.remove([key, ...])` | Delete the keys in the list | `m` |
+| `xs.sort()` | Sort by value | `xs` |
+| `m.sort()` | Sort by key | `m` |
+| `m.sort_by_value()` | Sort by value (same as `sort()` on a list) | `m` |
+| `xs.shift()` | Remove from the front (lists only) | The removed value (`nil` if empty) |
+| `xs.pop()` | Remove from the end (lists only) | The removed value (`nil` if empty) |
 
-- 같은 이름은 리스트와 맵에서 같은 일을 합니다: `push`는 더하기, `remove`는 빼기, `sort`는 정렬.
-- 맵에 키:값 하나를 넣는 방법은 `m["키"] = 값` 하나뿐입니다. `m.set`과 `m.add`는 없습니다.
-- `shift`, `pop`을 뺀 나머지는 대상을 돌려주므로 이어 쓸 수 있습니다: `m.push({"a": 1}).remove("b")`.
-- `push`와 `remove`에 리스트를 주면 항상 그 안의 원소들을 하나씩 다룹니다. 리스트 자체를 원소 하나로 다루려면 한 번 더 감쌉니다: `xs.push([[1, 2]])`, `xs.remove([[1, 2]])`.
-- `remove`는 없는 값·없는 키와 키가 될 수 없는 값(`nil` 등)을 그냥 넘어갑니다. 메서드 인자에서 키는 값이므로 문자열로 적습니다: `m.remove("이름")`.
-- 정렬 순서는 불리언 < 숫자 < 문자열 < 그 밖의 값이고, 같은 값끼리는 원래 순서를 지킵니다. `nil`, 리스트, 맵, 함수는 맨 뒤에 원래 순서대로 모입니다.
-- 점 뒤에는 이 메서드들만 올 수 있습니다. 메서드 이름은 예약어가 아니라서 변수 이름으로 쓸 수 있습니다.
-- 맵의 키 목록은 `list(m)`으로 얻습니다.
+- The same name does the same job on lists and maps: `push` adds, `remove` removes, `sort` sorts.
+- The only way to put a single key:value pair into a map is `m["key"] = value`. There is no `m.set` or `m.add`.
+- Everything except `shift` and `pop` returns the target, so calls can be chained: `m.push({"a": 1}).remove("b")`.
+- When `push` or `remove` is given a list, it always handles the elements inside one by one. To treat the list itself as a single element, wrap it once more: `xs.push([[1, 2]])`, `xs.remove([[1, 2]])`.
+- `remove` simply skips missing values, missing keys, and values that cannot be keys (`nil` and so on). In a method argument a key is a value, so write it as a string: `m.remove("name")`.
+- The sort order is booleans < numbers < strings < everything else, and equal values keep their original order. `nil`, lists, maps, and functions gather at the end in their original order.
+- Only these methods can follow a dot. Method names are not reserved words, so they can be used as variable names.
+- Get the list of a map's keys with `list(m)`.
 
-실행 오류가 나는 경우:
+Cases that are a runtime error:
 
-| 호출 | 실행 오류 |
+| Call | Runtime error |
 |---|---|
-| `push` | 대상이 리스트도 맵도 아님, 맵에 맵이 아닌 값을 줌 |
-| `remove` `sort` `sort_by_value` | 대상이 리스트도 맵도 아님 |
-| `shift` `pop` | 대상이 리스트가 아님 |
+| `push` | The target is neither a list nor a map; a map was given a value that is not a map |
+| `remove` `sort` `sort_by_value` | The target is neither a list nor a map |
+| `shift` `pop` | The target is not a list |
 
-모르는 메서드 이름, 틀린 인자 개수, 괄호 없는 `xs.shift`는 컴파일 오류입니다.
+An unknown method name, a wrong number of arguments, and `xs.shift` without parentheses are compile errors.
 
-## 12. 내장 함수
+## 12. Built-in functions
 
-| 함수 | 하는 일 |
+| Function | What it does |
 |---|---|
-| `print(값, ...)` | 값을 한 줄에 출력 |
-| `len(값)` | 문자열의 글자 수, 리스트·맵의 원소 수 |
-| `type(값)` | 유형 이름을 문자열로 |
-| `split(문자열, 구분자)` | 문자열을 나눈 리스트 |
-| `args()` | 실행할 때 스크립트 이름 뒤에 적은 인자들 (문자열 리스트) |
-| `input()`, `input(안내 글)` | 실행 중에 한 줄 입력받기. 언제나 문자열 (입력이 끝났으면 `""`) |
-| `log(값, ...)` | 화면에 내보내지 않고 로그 파일에만 한 줄 남기기 |
-| `sleep(초)` | 그 시간만큼 멈춤. 소수도 된다 |
-| `to_json(값)`, `from_json(문자열)` | JSON으로 바꾸기, JSON 읽기 |
-| `gc()` | GC를 바로 실행 |
-| `clock()` `sqrt(x)` `floor(x)` | 프로그램이 쓴 CPU 시간(초), 제곱근, 내림 |
+| `print(value, ...)` | Print the values on one line |
+| `len(value)` | The number of characters in a string, the number of elements in a list or map |
+| `type(value)` | The type name as a string |
+| `split(string, separator)` | A list of the pieces of the string |
+| `args()` | The arguments written after the script name at launch (a list of strings) |
+| `input()`, `input(prompt text)` | Read one line while running. Always a string (`""` at end of input) |
+| `log(value, ...)` | Write one line to the log file only, without printing it to the screen |
+| `sleep(seconds)` | Pause for that long. Fractions are allowed |
+| `to_json(value)`, `from_json(string)` | Convert to JSON, read JSON |
+| `gc()` | Run the GC right away |
+| `clock()` `sqrt(x)` `floor(x)` | CPU time used by the program (seconds), square root, round down |
 
-### 로그 파일
+### Log file
 
-실행하는 동안 화면에 오간 것은 로그 파일에도 그대로 남습니다. 일시는 시작과 종료 줄에만 적습니다.
+Everything that passes across the screen during a run is also written to the log file as is. The date and time appear only on the start and end lines.
 
 ```
-# 성적표.myn
+# report_card.myn
 
-(2026-01-02 03:04:05 시작)
+(2026-01-02 03:04:05 start)
 
-== 1학기 성적표 ==
-이름: 민지
-시작 민지
-[ask] 도우미: 다음 성적표를 보고 한 줄로 격려해줘. …
-[answer] 도우미: 모두 잘했어요!
-실행 오류: ...
-  [12번째 줄] <스크립트>
+== Term 1 report card ==
+Name: Minji
+start Minji
+[ask] helper: Look at the following report card and give one line of encouragement. …
+[answer] helper: Everyone did well!
+Runtime error: ...
+  [line 12] <script>
 
-(2026-01-02 03:04:12 종료)
+(2026-01-02 03:04:12 end)
 ```
 
-| 남는 것 | 로그에 적히는 모양 |
+| What is recorded | How it appears in the log |
 |---|---|
-| `print()` 출력 | 화면과 같다 |
-| `input()` | 화면처럼 안내 글 바로 뒤에 입력받은 글: `이름: 민지` |
-| 컴파일 오류, 실행 오류 | 화면과 같다 (호출 경로 포함) |
-| `log(값, ...)` | 값들을 한 줄로. 화면에는 나오지 않고 로그에만 남는다 |
-| 에이전트에 보낸 프롬프트 | `[ask] 에이전트이름: 프롬프트` — 100자까지만 적고, 넘으면 `…` (줄바꿈은 공백으로) |
-| 에이전트가 돌려준 결과 | `[answer] 에이전트이름: 결과` (전체) |
+| `print()` output | Same as on screen |
+| `input()` | As on screen, the entered text right after the prompt: `Name: Minji` |
+| Compile errors, runtime errors | Same as on screen (including the call trace) |
+| `log(value, ...)` | The values on one line. Not shown on screen, recorded in the log only |
+| Prompt sent to an agent | `[ask] agent-name: prompt` — only the first 100 characters, followed by `…` if longer (newlines become spaces) |
+| Result returned by an agent | `[answer] agent-name: result` (in full) |
 
-- 실행마다 `# 스크립트파일명`, `(yyyy-mm-dd hh:mm:ss 시작)`으로 시작해서 `(yyyy-mm-dd hh:mm:ss 종료)`로 끝나고, 사이에 빈 줄을 둡니다. 종료 줄은 오류로 끝나도 적힙니다.
-- 로그 파일은 실행할 때 `--log 경로`로 정합니다. 정하지 않으면 스크립트 이름의 `.myn`을 `.log`로 바꾼 파일입니다(`a.myn` → `a.log`).
-- 실행할 때마다 지우지 않고 뒤에 이어 씁니다.
-- 로그 파일을 열 수 없으면 한 번 알리고 기록 없이 계속 실행합니다(`log()`를 직접 부르면 실행 오류).
+- Each run starts with `# script-file-name` and `(yyyy-mm-dd hh:mm:ss start)` and ends with `(yyyy-mm-dd hh:mm:ss end)`, with blank lines in between. The end line is written even when the run ends with an error.
+- You set the log file with `--log path` at launch. If you do not, it is the script name with `.myn` replaced by `.log` (`a.myn` → `a.log`).
+- The file is not cleared on each run; new output is appended to the end.
+- If the log file cannot be opened, Myna reports it once and keeps running without logging (calling `log()` directly is then a runtime error).
 
 ```sh
-./myna --log 실행.log 스크립트.myn 인자1 인자2
+./myna --log run.log script.myn arg1 arg2
 ```
 
-## 13. 에이전트
+## 13. Agents
 
-쓸 에이전트는 파일 맨 위에 `agent`로 선언하고, `ask`로 부릅니다.
+Declare the agents you use with `agent` at the top of the file, and call them with `ask`.
 
 ```myna
-agent claude                                      # 처음 선언한 것이 기본 에이전트
-agent 검토자 = claude {model: "sonnet", tools: ["Read"], dir: "."}
-agent 코덱스 = codex
-agent 제미니 = gemini
-agent 내것 = cli {cmd: "my-agent", args: ["--quiet"]}
+agent claude                                      # the first one declared is the default agent
+agent reviewer = claude {model: "sonnet", tools: ["Read"], dir: "."}
+agent coder = codex
+agent gem = gemini
+agent mine = cli {cmd: "my-agent", args: ["--quiet"]}
 
-let 합 = ask(claude) -> int /*
-  1부터 100까지 3의 배수의 합은?
+let sum = ask(claude) -> int /*
+  What is the sum of the multiples of 3 from 1 to 100?
 */
-let 답 = ask() /* 기본 에이전트에게 묻고 문자열로 받기 */
+let answer = ask() /* Ask the default agent and receive a string */
 ```
 
-- 종류: `claude`, `codex`, `gemini`, `cli`. 모두 명령줄 프로그램을 실행하는 방식입니다.
-- 옵션: `cmd`, `args`, `model`, `system`, `dir` (공통), `tools`, `permission`, `bare` (`claude` 전용). `cli`는 `cmd`가 필수입니다.
-- `ask(이름)`의 이름을 비우면 기본 에이전트를 씁니다. 괄호는 생략할 수 없습니다.
-- `-> 유형`을 생략하면 문자열로 받습니다. 돌아온 값이 유형과 맞는지 검사합니다.
-- `/* */` 안은 주석이 아니라 프롬프트입니다. 여러 줄을 쓸 수 있고, 앞뒤 빈 줄과 공통 들여쓰기는 걷어냅니다.
-- 프롬프트 안의 `${식}`은 그 자리에 값을 넣습니다(리스트와 맵은 JSON으로). 글자 그대로의 `${`는 `\$`, 블록을 닫지 않는 `*/`는 `\*/`로 적습니다.
-- `ask`는 식이므로 `let`, `if`, `return`, 함수 인자 어디에나 쓸 수 있습니다. `agent`를 식 자리에 쓰면 컴파일 오류입니다.
+- Kinds: `claude`, `codex`, `gemini`, `cli`. All of them work by running a command-line program.
+- Options: `cmd`, `args`, `model`, `system`, `dir` (common), `tools`, `permission`, `bare` (`claude` only). `cmd` is required for `cli`.
+- If you leave the name in `ask(name)` empty, the default agent is used. The parentheses cannot be omitted.
+- If you omit `-> type`, the answer comes back as a string. The returned value is checked against the type.
+- What is inside `/* */` is not a comment but the prompt. It can span multiple lines; leading and trailing blank lines and the common indentation are stripped.
+- `${expr}` inside a prompt inserts the value at that spot (lists and maps as JSON). Write a literal `${` as `\$`, and a `*/` that does not close the block as `\*/`.
+- `ask` is an expression, so it can be used anywhere: in `let`, `if`, `return`, or a function argument. Using `agent` where an expression is expected is a compile error.
 
-## 14. 없어진 표기
+## 14. Removed notation
 
-| 없어진 것 | 대신 쓰는 것 |
+| Removed | Use instead |
 |---|---|
-| `print x`, 괄호 없는 `ask` | `print(x)`, `ask()` |
-| `m.이름` | `m["이름"]` |
-| `m[이름]`(글자 키), `{이름: 1}`(글자 키) | `m["이름"]`, `{"이름": 1}` |
-| 키 자리의 `${식}`: `m[${k}]`, `xs[${i}]`, `{${k}: 1}` | `m[k]`, `xs[i]`, `{k: 1}` |
-| `"a"\|"b"` 유형 | `["a", "b"]` |
-| `str` `num` `join` | `string` `number` `string(리스트, 구분자)` |
-| `리스트 + 리스트`, `맵 + 맵` | `xs.push(리스트)`, `m.push(맵)` |
-| `push(xs, 1)` 같은 함수 형태 | `xs.push(1)` |
-| `remove(m, 키)` | `m.remove(키)` |
+| `print x`, `ask` without parentheses | `print(x)`, `ask()` |
+| `m.name` | `m["name"]` |
+| `m[name]` (literal text key), `{name: 1}` (literal text key) | `m["name"]`, `{"name": 1}` |
+| `${expr}` in key position: `m[${k}]`, `xs[${i}]`, `{${k}: 1}` | `m[k]`, `xs[i]`, `{k: 1}` |
+| `"a"\|"b"` type | `["a", "b"]` |
+| `str` `num` `join` | `string` `number` `string(list, separator)` |
+| `list + list`, `map + map` | `xs.push(list)`, `m.push(map)` |
+| Function forms such as `push(xs, 1)` | `xs.push(1)` |
+| `remove(m, key)` | `m.remove(key)` |
 | `keys(m)` | `list(m)` |
-| `m.set(키, 값)`, `m.add(맵)` | `m["키"] = 값`, `m.push(맵)` |
-| `remove(xs, i)` (자리로 빼기), `values(m)` | 없음 |
+| `m.set(key, value)`, `m.add(map)` | `m["key"] = value`, `m.push(map)` |
+| `remove(xs, i)` (remove by index), `values(m)` | None |
