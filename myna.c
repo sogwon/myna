@@ -520,9 +520,13 @@ static void buf_value(Buf *b, Value v, bool quote, int depth) {
  *   [input]  input()의 안내 글과 입력받은 글 ("안내 글 → 입력")
  *   [error]  컴파일 오류와 실행 오류 (호출 경로 포함)
  *   [log]    log(값, ...)로 직접 남긴 줄
+ *   [ask]    에이전트에 보낸 프롬프트 (100자까지, 넘으면 말줄임표)
+ *   [answer] 에이전트가 돌려준 결과
+ * 실행을 시작할 때마다 빈 줄, "스크립트파일명 yyyy-mm-dd hh:mm:ss", 빈 줄을 먼저 쓴다.
  * 로그 파일은 --log 경로 로 정하고, 정하지 않으면 스크립트 이름의 .myn을 .log로 바꾼 파일이다.
  * 파일은 처음 쓸 때 열고, 실행할 때마다 뒤에 이어 쓴다. 열 수 없으면 한 번 알리고 기록을 끈다 */
 static char *log_path;
+static const char *log_script = "";             /* 실행 중인 스크립트 파일 이름 (폴더 제외) */
 static FILE *log_file;
 static bool log_off;
 static bool log_open(void) {
@@ -534,6 +538,11 @@ static bool log_open(void) {
         fprintf(stderr, "로그 파일 '%s'을(를) 열 수 없어 기록하지 않습니다: %s\n", log_path, strerror(errno));
         return false;
     }
+    /* 실행마다 머리줄을 넣어 구분한다: 빈 줄, "스크립트파일명 yyyy-mm-dd hh:mm:ss", 빈 줄 */
+    char stamp[32];
+    time_t now = time(NULL);
+    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    fprintf(log_file, "\n%s %s\n\n", log_script, stamp);
     return true;
 }
 /* flush: 바로 파일에 쓴다 (오류, 입력, log()). print는 속도 때문에 모아서 쓴다 */
@@ -3886,8 +3895,33 @@ static bool n_agent(int argc, Value *a, Value *out) {
     }
 
     if (prompt.len > 100000) { nerr("프롬프트가 너무 깁니다 (10만 바이트까지)"); goto done; }
+    {                                           /* 로그: 프롬프트는 100자까지만, 넘으면 말줄임표. 줄바꿈은 공백으로 */
+        Buf l = {0};
+        int chars = 0, i = 0;
+        buf_str(&l, ag->name);
+        buf_str(&l, ": ");
+        while (i < prompt.len && chars < 100) {
+            int n = utf8_len((uint8_t)prompt.p[i]);
+            if (i + n > prompt.len) n = prompt.len - i;
+            if (prompt.p[i] == '\n' || prompt.p[i] == '\r') buf_add(&l, " ", 1);
+            else buf_add(&l, prompt.p + i, n);
+            i += n;
+            chars++;
+        }
+        if (i < prompt.len) buf_str(&l, "…");
+        log_line("ask", l.p, l.len, true);
+        free(l.p);
+    }
     ok = ag->kind->claude ? agent_claude(ag, &prompt, spec, text_mode, schema.p, out)
                           : agent_cli(ag, &prompt, spec, text_mode, schema.p, out);
+    if (ok) {                                   /* 로그: 돌려받은 결과 (오류는 [error]로 남는다) */
+        Buf l = {0};
+        buf_str(&l, ag->name);
+        buf_str(&l, ": ");
+        buf_value(&l, *out, false, 0);
+        log_line("answer", l.p, l.len, true);
+        free(l.p);
+    }
 done:
     if (!ok) {                                  /* 어느 에이전트에서 난 오류인지 앞에 붙인다 */
         char msg[sizeof nerr_msg];
@@ -3936,6 +3970,7 @@ int main(int argc, char **argv) {
         }
     }
     if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] [--manual-gc] [--log 로그파일] 파일.myn [인자...]\n"); return 64; }
+    log_script = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
     if (!log_path) {                                /* 기본 로그 파일: 스크립트 이름의 .myn을 .log로 */
         size_t n = strlen(path);
         if (n > 4 && strcmp(path + n - 4, ".myn") == 0) n -= 4;
