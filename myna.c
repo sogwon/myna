@@ -1,8 +1,9 @@
 /*
- * Myna v0.3 — 작고 빠른 바이트코드 인터프리터 언어 (C 구현)
+ * Myna 1.0 — 작고 빠른 바이트코드 인터프리터 언어 (C 구현)
  *
  * 빌드:  cc -O2 -o myna myna.c -lm
  * 실행:  ./myna 파일.myn
+ *        ./myna --version              버전 보기
  *        ./myna -d 파일.myn            컴파일된 바이트코드 보기
  *        ./myna --gc-stress 파일.myn   객체를 만들 때마다 GC 실행 (GC 검증용)
  *        ./myna --manual-gc 파일.myn   GC를 자동으로 돌리지 않고 gc()를 부를 때만 실행
@@ -3965,11 +3966,14 @@ static char *read_file(const char *path) {
     return buf;
 }
 
+#define MYNA_VERSION "1.0"
+
 int main(int argc, char **argv) {
-    bool dump = false;
+    bool dump = false, show_version = false;
     const char *path = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-d") == 0) dump = true;
+        else if (strcmp(argv[i], "--version") == 0) show_version = true;
         else if (strcmp(argv[i], "--gc-stress") == 0) gc_stress = true;
         else if (strcmp(argv[i], "--manual-gc") == 0) gc_manual = true;
         else if (strcmp(argv[i], "--log") == 0) {
@@ -3983,7 +3987,8 @@ int main(int argc, char **argv) {
             break;
         }
     }
-    if (!path) { fprintf(stderr, "사용법: myna [-d] [--gc-stress] [--manual-gc] [--log 로그파일] 파일.myn [인자...]\n"); return 64; }
+    if (show_version) { printf("Myna " MYNA_VERSION "\n"); return 0; }
+    if (!path) { fprintf(stderr, "사용법: myna [--version] [-d] [--gc-stress] [--manual-gc] [--log 로그파일] 파일.myn [인자...]\n"); return 64; }
     log_script = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
     if (!log_path) {                                /* 기본 로그 파일: 스크립트 이름의 .myn을 .log로 */
         size_t n = strlen(path);

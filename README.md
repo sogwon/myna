@@ -26,6 +26,7 @@ cc -O2 -o myna myna.c -lm
 ./myna examples/sample.myn 1학기   # 문법을 두루 쓰는 샘플 (가짜 에이전트로 실행됨)
 ./myna -d examples/demo.myn          # 컴파일된 바이트코드 보기
 ./myna --gc-stress examples/demo.myn # 객체를 만들 때마다 GC 실행 (검증용)
+./myna --version                     # 버전 보기
 ./myna --manual-gc examples/demo.myn # GC를 자동으로 돌리지 않고 gc()를 부를 때만 실행
 ./myna 스크립트.myn 가 나 3            # 스크립트 이름 뒤는 스크립트의 인자: args()
 ./myna --log 실행.log 스크립트.myn     # 로그 파일 지정 (기본: 스크립트.log)
@@ -239,4 +240,4 @@ gc()                   # 바로 메모리를 돌려받고 싶을 때
 
 ## 상태
 
-v0.3 실험 단계의 프로토타입입니다.
+배포 버전 1.0입니다.
