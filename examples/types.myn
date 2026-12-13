@@ -1,5 +1,5 @@
 # Myna v0.3 유형 표기 예제 (유형은 선택 사항)
-# 같은 유형 표기를 에이전트의 결과 유형에도 씁니다: agent -> [string] /* ... */  (examples/agent_demo.myn)
+# 같은 유형 표기를 에이전트의 결과 유형에도 씁니다: ask -> [string] /* ... */  (examples/agent_demo.myn)
 
 let 나이: int = 29
 let 이름: string = "민지"

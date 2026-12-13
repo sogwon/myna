@@ -23,10 +23,10 @@
  *   - 선택적 유형 표기: let 나이: int = 29,  fn f(a: [string]) -> {이름: string} { }
  *     유형: int number string bool any list map fn, [T], {키: T}, "a"|"b", T?
  *     유형을 적은 변수·매개변수·반환값은 실행 중에 검사한다 (적지 않으면 예전과 같음)
- *   - AI 에이전트: 파일 맨 위에서 선언하고, 프롬프트 블록으로 부른다
+ *   - AI 에이전트: 파일 맨 위에서 agent로 선언하고, ask와 프롬프트 블록으로 부른다
  *       agent claude                            처음 선언한 에이전트가 기본값
  *       agent 검토자 = codex {model: "..."}
- *       let n = agent(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
+ *       let n = ask(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -982,7 +982,7 @@ typedef struct {
 static Agent agents[AGENTS_MAX];                /* 0번이 기본 에이전트 */
 static int nagents;
 
-/* agent 호출이 부르는 내장 함수 (아래에서 정의) */
+/* ask 호출이 부르는 내장 함수 (아래에서 정의) */
 static bool n_agent(int argc, Value *a, Value *out);
 
 /* ============================================================
@@ -1081,7 +1081,7 @@ typedef enum {
     T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ,
     T_EQ, T_EQEQ, T_BANGEQ, T_LT, T_LE, T_GT, T_GE,
     T_IDENT, T_STRING, T_NUMBER,
-    T_AGENT, T_AND, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_IF, T_IN, T_LET,
+    T_AGENT, T_AND, T_ASK, T_BREAK, T_CONTINUE, T_ELSE, T_FALSE, T_FN, T_FOR, T_IF, T_IN, T_LET,
     T_NIL, T_NOT, T_OR, T_PRINT, T_RETURN, T_TRUE, T_WHILE,
     T_ERROR, T_EOF
 } TType;
@@ -1116,7 +1116,7 @@ static void skip_ws(void) {
 
 static TType keyword(const char *s, int n) {
     static const struct { const char *k; TType t; } kw[] = {
-        {"agent", T_AGENT}, {"and", T_AND}, {"break", T_BREAK}, {"continue", T_CONTINUE}, {"else", T_ELSE},
+        {"agent", T_AGENT}, {"and", T_AND}, {"ask", T_ASK}, {"break", T_BREAK}, {"continue", T_CONTINUE}, {"else", T_ELSE},
         {"false", T_FALSE}, {"fn", T_FN}, {"for", T_FOR}, {"if", T_IF}, {"in", T_IN},
         {"let", T_LET}, {"nil", T_NIL}, {"not", T_NOT}, {"or", T_OR}, {"print", T_PRINT},
         {"return", T_RETURN}, {"true", T_TRUE}, {"while", T_WHILE},
@@ -1660,10 +1660,10 @@ static void map_lit(bool ca) {
     op16(OP_MAP, n);
 }
 
-// ---------- agent 호출 ----------
-//   agent(이름) -> 유형 /* 프롬프트 */
-//   agent() -> 유형 /* ... */   agent -> 유형 /* ... */     기본(처음 선언한) 에이전트
-//   agent(이름) /* ... */                                   유형을 생략하면 string
+// ---------- ask: 에이전트 호출 ----------
+//   ask(이름) -> 유형 /* 프롬프트 */
+//   ask() -> 유형 /* ... */   ask -> 유형 /* ... */     기본(처음 선언한) 에이전트
+//   ask(이름) /* ... */                                   유형을 생략하면 string
 // 프롬프트는 주석 모양의 블록에 적는다. 코드가 아니라 글이며, 여러 줄을 쓸 수 있고
 // 공통 들여쓰기는 걷어낸다. ${식}은 그 자리에 식의 값을 넣는다 (리스트와 맵은 JSON으로).
 // 글자 그대로의 ${ 는 \$ 로, 블록을 닫지 않는 */ 는 \*/ 로 적는다.
@@ -1772,7 +1772,7 @@ static void agent_call(bool ca) {
                 idx = 0;
             }
         }
-        consume(T_RPAREN, "agent( 뒤에는 에이전트 이름과 ')'가 와야 합니다 (비워 두면 기본 에이전트)");
+        consume(T_RPAREN, "ask( 뒤에는 에이전트 이름과 ')'가 와야 합니다 (비워 두면 기본 에이전트)");
     }
     if (nagents == 0) error("선언한 에이전트가 없습니다. 파일 맨 위에 'agent claude'처럼 선언하세요");
 
@@ -1785,7 +1785,7 @@ static void agent_call(bool ca) {
         if (e) error(e);
     }
     if (!check(T_SLASH) || *L.cur != '*' || L.cur != P.cur.start + 1) {
-        error_cur("프롬프트 블록이 필요합니다:  agent(이름) -> 유형 /* 프롬프트 */");
+        error_cur("프롬프트 블록이 필요합니다:  ask(이름) -> 유형 /* 프롬프트 */");
         return;
     }
     emit_const(NATIVE_V(n_agent));
@@ -1793,6 +1793,12 @@ static void agent_call(bool ca) {
     if (ty.t == V_NIL) op(OP_NIL); else emit_const(ty);
     int nparts = prompt_body();
     op8(OP_CALL, 2 + nparts);
+}
+
+/* agent는 선언에만 쓴다. 식 자리에 나오면 ask로 쓰라고 알려 준다 */
+static void agent_misuse(bool ca) {
+    (void)ca;
+    error("agent는 에이전트를 선언할 때만 씁니다. 호출은 ask로 적으세요:  ask(이름) -> 유형 /* 프롬프트 */");
 }
 
 static Rule rules[] = {
@@ -1816,7 +1822,8 @@ static Rule rules[] = {
     [T_OR]       = {NULL,     or_,    PR_OR},
     [T_NOT]      = {unary,    NULL,   PR_NONE},
     [T_IDENT]    = {variable, NULL,   PR_NONE},
-    [T_AGENT]    = {agent_call, NULL, PR_NONE},
+    [T_ASK]      = {agent_call, NULL, PR_NONE},
+    [T_AGENT]    = {agent_misuse, NULL, PR_NONE},
     [T_STRING]   = {string,   NULL,   PR_NONE},
     [T_NUMBER]   = {number,   NULL,   PR_NONE},
     [T_TRUE]     = {literal,  NULL,   PR_NONE},
@@ -2027,7 +2034,8 @@ static void let_decl(void) {
  *   공통: cmd, args, model, system, dir      claude 전용: tools, permission, bare */
 static bool agents_open;            /* 아직 agent 선언을 받을 수 있는지 */
 
-/* 'agent' 뒤에 이름이 오면 선언, '(' '->' '/' 가 오면 호출이다 (P.cur가 agent일 때 그 뒤를 엿본다) */
+/* 'agent' 뒤에 이름이 오면 선언이다 (P.cur가 agent일 때 그 뒤를 엿본다).
+ * 아니면 식으로 넘겨서, 호출은 ask로 쓰라는 오류가 나게 한다 */
 static bool agent_is_decl(void) {
     const char *p = L.cur;
     while (*p == ' ' || *p == '\t') p++;
@@ -2167,7 +2175,7 @@ static void synchronize(void) {
     P.panic = false;
     while (!check(T_EOF)) {
         switch (P.cur.type) {
-        case T_FN: case T_LET: case T_IF: case T_WHILE: case T_FOR: case T_AGENT:
+        case T_FN: case T_LET: case T_IF: case T_WHILE: case T_FOR: case T_AGENT: case T_ASK:
         case T_RETURN: case T_PRINT: case T_BREAK: case T_CONTINUE:
             return;
         default:
@@ -2889,7 +2897,7 @@ static bool n_from_json(int argc, Value *a, Value *out) {
 }
 
 /* ---------- AI 에이전트 호출 ----------
- * agent 호출은 n_agent(에이전트 번호, 유형, 프롬프트 조각...) 호출로 컴파일된다.
+ * ask 호출은 n_agent(에이전트 번호, 유형, 프롬프트 조각...) 호출로 컴파일된다.
  * 유형이 없거나 string이면 답을 문자열 그대로 돌려주고, 그 밖에는 유형을 JSON Schema로 바꿔
  * 에이전트에 넘긴 뒤 돌아온 값이 유형과 맞는지 한 번 더 검사한다.
  * 에이전트는 모두 명령줄 프로그램으로 실행한다. 셸을 거치지 않으므로 프롬프트에 어떤 글자가 있어도 안전하다. */
@@ -3179,7 +3187,7 @@ done:
     if (!ok) {                                  /* 어느 에이전트에서 난 오류인지 앞에 붙인다 */
         char msg[sizeof nerr_msg];
         snprintf(msg, sizeof msg, "%s", nerr_msg);
-        snprintf(nerr_msg, sizeof nerr_msg, "agent(%s): %s", ag->name, msg);
+        snprintf(nerr_msg, sizeof nerr_msg, "ask(%s): %s", ag->name, msg);
     }
     free(prompt.p);
     free(schema.p);
