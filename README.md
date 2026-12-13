@@ -23,6 +23,7 @@ if ask(코덱스) -> ["긍정", "부정", "중립"] /* 이 리뷰의 감정은? 
 ```sh
 cc -O2 -o myna myna.c -lm
 ./myna examples/demo.myn
+./myna examples/sample.myn 1학기   # 문법을 두루 쓰는 샘플 (가짜 에이전트로 실행됨)
 ./myna -d examples/demo.myn          # 컴파일된 바이트코드 보기
 ./myna --gc-stress examples/demo.myn # 객체를 만들 때마다 GC 실행 (검증용)
 ./myna --manual-gc examples/demo.myn # GC를 자동으로 돌리지 않고 gc()를 부를 때만 실행
