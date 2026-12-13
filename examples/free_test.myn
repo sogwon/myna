@@ -24,7 +24,7 @@ free x, y
 
 # ---- 지역 변수 ----
 fn 요약(글들: [string]) -> int {
-  let 합친것 = join(글들, " ")
+  let 합친것 = string(글들, " ")
   let 길이 = len(합친것)
   free 합친것, 글들              # 매개변수도 해제할 수 있다
   return 길이

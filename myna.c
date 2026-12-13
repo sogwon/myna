@@ -15,7 +15,7 @@
  *   - for x in 리스트/맵/문자열, break, continue
  *   - 복합 대입 += -= *= /=, 포함 검사 x in y
  *   - 마크-스윕 가비지 컬렉터 (문자열, 리스트, 맵)
- *   - 내장 함수: len push pop remove keys values str num type join split input
+ *   - 내장 함수: len push pop remove keys values type split input
  *   - 합친 명령어: n - 1 → SUB_K, if n < 2 → JLT_K, x = ... → SET_*_POP
  *   - to_json / from_json
  *
@@ -33,6 +33,8 @@
  *     (m.이름과 m["이름"] 표기는 없앰)
  *   - 문자열 안의 ${식}은 그 자리에 식의 값을 넣는다: "합: ${x}"
  *   - 맵의 키는 따옴표 없이 적는다: {이름: 값}. 변수의 값을 키로 쓰려면 {${변수}: 값}
+ *   - 유형 이름을 함수처럼 부르면 값을 그 유형으로 바꾼다: string(x), number(x), int(x), bool(x), list(x), map(x)
+ *     (str, num, join은 없앰. join(xs, 구분자)는 string(xs, 구분자))
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -1057,6 +1059,12 @@ static int nagents;
 
 /* ask 호출이 부르는 내장 함수 (아래에서 정의) */
 static bool n_agent(int argc, Value *a, Value *out);
+static bool n_string(int argc, Value *a, Value *out);
+static bool n_number(int argc, Value *a, Value *out);
+static bool n_int(int argc, Value *a, Value *out);
+static bool n_bool(int argc, Value *a, Value *out);
+static bool n_list(int argc, Value *a, Value *out);
+static bool n_map(int argc, Value *a, Value *out);
 
 /* ============================================================
  * 3. 바이트코드
@@ -2045,9 +2053,25 @@ static void print_call(bool ca) {
 }
 
 /* 유형 이름이 식 자리에 나온 경우 */
-static void type_misuse(bool ca) {
+/* 유형 이름이 식 자리에 나온 경우: 바로 뒤에 '('가 오면 변환 함수 호출이다. string(x), int(x), ...
+ * 여기서는 함수 값만 올리고, 인자와 호출은 뒤따르는 '(' 처리(call)가 맡는다 */
+static void type_call(bool ca) {
     (void)ca;
-    error("유형 이름(int, number, string, bool, any, list, map)은 예약어라서 변수나 값으로 쓸 수 없습니다");
+    static const struct { const char *name; NativeFn fn; } conv[] = {
+        {"string", n_string}, {"number", n_number}, {"int", n_int},
+        {"bool", n_bool}, {"list", n_list}, {"map", n_map},
+    };
+    Token t = P.prev;
+    if (!check(T_LPAREN) || P.cur.line != t.line) {
+        error("유형 이름은 예약어라서 변수나 값으로 쓸 수 없습니다. 값을 바꾸려면 string(값)처럼 괄호를 붙여 부르세요");
+        return;
+    }
+    for (size_t i = 0; i < sizeof conv / sizeof conv[0]; i++)
+        if ((int)strlen(conv[i].name) == t.len && memcmp(conv[i].name, t.start, t.len) == 0) {
+            emit_const(NATIVE_V(conv[i].fn));
+            return;
+        }
+    error("any는 변환 함수가 없습니다 (string, number, int, bool, list, map만 됩니다)");
 }
 
 /* agent는 선언에만 쓴다. 식 자리에 나오면 ask로 쓰라고 알려 준다 */
@@ -2079,7 +2103,7 @@ static Rule rules[] = {
     [T_IDENT]    = {variable, NULL,   PR_NONE},
     [T_ASK]      = {agent_call, NULL, PR_NONE},
     [T_PRINT]    = {print_call, NULL, PR_NONE},
-    [T_TYPE]     = {type_misuse, NULL, PR_NONE},
+    [T_TYPE]     = {type_call, NULL, PR_NONE},
     [T_AGENT]    = {agent_misuse, NULL, PR_NONE},
     [T_STRING]   = {string,   NULL,   PR_NONE},
     [T_NUMBER]   = {number,   NULL,   PR_NONE},
@@ -3088,48 +3112,135 @@ static bool map_list(int argc, Value *a, Value *out, bool want_keys) {
 static bool n_keys(int argc, Value *a, Value *out) { return map_list(argc, a, out, true); }
 static bool n_values(int argc, Value *a, Value *out) { return map_list(argc, a, out, false); }
 
-static bool n_str(int argc, Value *a, Value *out) {
-    NEED_ARGS("str", 1);
-    if (a[0].t == V_STR) { *out = a[0]; return true; }
-    Buf b = {0};
-    buf_value(&b, a[0], false, 0);
-    *out = STR_V(str_new(b.p ? b.p : "", b.len));
-    free(b.p);
-    return true;
-}
 /* 문자열을 숫자로. 숫자가 아니면 nil */
-static bool n_num(int argc, Value *a, Value *out) {
-    NEED_ARGS("num", 1);
-    if (a[0].t == V_NUM) { *out = a[0]; return true; }
-    *out = NIL_V;
-    if (a[0].t != V_STR) return true;
-    const char *s = a[0].as.s->chars;
-    char *end;
-    double d = strtod(s, &end);
-    if (end == s) return true;
-    while (isspace((unsigned char)*end)) end++;
-    if (*end == '\0') *out = NUM_V(d);
-    return true;
-}
 static bool n_type(int argc, Value *a, Value *out) {
     NEED_ARGS("type", 1);
     const char *n = value_type_name(a[0]);
     *out = STR_V(str_new(n, (int)strlen(n)));
     return true;
 }
-static bool n_join(int argc, Value *a, Value *out) {
-    NEED_ARGS("join", 2);
-    if (a[0].t != V_LIST || a[1].t != V_STR) return nerr("join(): join(리스트, 구분자) 형태로 써야 합니다");
+/* ---------- 유형 변환 함수 ----------
+ * 유형 이름을 함수처럼 부르면 값을 그 유형으로 바꾼다. 바꿀 수 없는 종류의 값이면 오류.
+ *   string(값)             값을 글자로            string(29) → "29"
+ *   string(리스트, 구분자)  원소를 구분자로 이어서   string(["a", "b"], ", ") → "a, b"
+ *   number(값)             숫자로. 숫자로 읽을 수 없는 문자열이면 nil
+ *   int(값)                정수로 (소수점 아래는 버림). 읽을 수 없는 문자열이면 nil
+ *   bool(값)               nil과 false는 false, 나머지는 true
+ *   list(값)               리스트는 복사, 문자열은 글자들, 맵은 키들
+ *   map(값)                맵은 복사, [[키, 값], ...] 리스트는 맵으로 */
+static bool n_string(int argc, Value *a, Value *out) {
+    if (argc != 1 && argc != 2) return nerr("string(): string(값) 또는 string(리스트, 구분자) 형태로 써야 합니다");
     Buf b = {0};
-    for (int i = 0; i < a[0].as.l->count; i++) {
-        if (i) buf_add(&b, a[1].as.s->chars, a[1].as.s->len);
-        buf_value(&b, a[0].as.l->items[i], false, 0);
+    if (argc == 2) {
+        if (a[0].t != V_LIST || a[1].t != V_STR) return nerr("string(): 인자가 둘이면 string(리스트, 구분자) 형태로 써야 합니다");
+        for (int i = 0; i < a[0].as.l->count; i++) {
+            if (i) buf_add(&b, a[1].as.s->chars, a[1].as.s->len);
+            buf_value(&b, a[0].as.l->items[i], false, 0);
+        }
+    } else {
+        if (a[0].t == V_STR) { *out = a[0]; return true; }
+        buf_value(&b, a[0], false, 0);
     }
     *out = STR_V(str_new(b.p ? b.p : "", b.len));
     free(b.p);
     return true;
 }
+
+/* number()와 int()의 공통 부분. 바꿀 수 없는 종류면 false(오류), 읽을 수 없는 문자열이면 *out = nil */
+static bool to_number(const char *fname, Value v, Value *out) {
+    *out = NIL_V;
+    switch (v.t) {
+    case V_NUM:  *out = v; return true;
+    case V_BOOL: *out = NUM_V(v.as.b ? 1 : 0); return true;
+    case V_NIL:  return true;
+    case V_STR: {
+        const char *s = v.as.s->chars;
+        char *end;
+        while (isspace((unsigned char)*s)) s++;
+        const char *d0 = (*s == '-' || *s == '+') ? s + 1 : s;
+        if (!(isdigit((unsigned char)*d0) || (*d0 == '.' && isdigit((unsigned char)d0[1]))))
+            return true;                        /* inf, nan 같은 것은 숫자로 보지 않는다 */
+        if (d0[0] == '0' && (d0[1] == 'x' || d0[1] == 'X')) return true;
+        double d = strtod(s, &end);
+        while (isspace((unsigned char)*end)) end++;
+        if (*end == '\0' && d - d == 0) *out = NUM_V(d);
+        return true;
+    }
+    default:
+        return nerr("%s(): %s 값은 숫자로 바꿀 수 없습니다", fname, value_type_name(v));
+    }
+}
+static bool n_number(int argc, Value *a, Value *out) {
+    NEED_ARGS("number", 1);
+    return to_number("number", a[0], out);
+}
+static bool n_int(int argc, Value *a, Value *out) {
+    NEED_ARGS("int", 1);
+    if (!to_number("int", a[0], out)) return false;
+    if (out->t == V_NUM) out->as.n = trunc(out->as.n);
+    return true;
+}
+static bool n_bool(int argc, Value *a, Value *out) {
+    NEED_ARGS("bool", 1);
+    *out = BOOL_V(!(a[0].t == V_NIL || (a[0].t == V_BOOL && !a[0].as.b)));
+    return true;
+}
+static bool n_list(int argc, Value *a, Value *out) {
+    NEED_ARGS("list", 1);
+    if (a[0].t != V_LIST && a[0].t != V_MAP && a[0].t != V_STR)
+        return nerr("list(): %s 값은 리스트로 바꿀 수 없습니다 (리스트, 문자열, 맵만 됩니다)", value_type_name(a[0]));
+    List *l = list_new();                       /* a[0]은 스택에 있으므로 GC로부터 안전 */
+    if (a[0].t == V_LIST) {
+        List *src = a[0].as.l;
+        list_reserve(l, src->count);
+        for (int i = 0; i < src->count; i++) list_push(l, src->items[i]);
+    } else if (a[0].t == V_MAP) {
+        Map *m = a[0].as.m;
+        list_reserve(l, m->live);
+        for (int i = 0; i < m->count; i++)
+            if (m->entries[i].key.t != V_UNDEF) list_push(l, m->entries[i].key);
+    } else {
+        Str *s = a[0].as.s;
+        tmp_push(LIST_V(l));                    /* 글자 문자열을 만드는 동안 리스트를 보호 */
+        for (int i = 0; i < s->len;) {
+            int n = utf8_len((uint8_t)s->chars[i]);
+            if (i + n > s->len) n = s->len - i;
+            Str *piece = str_new(s->chars + i, n);
+            list_push(l, STR_V(piece));
+            i += n;
+        }
+        tmp_pop();
+    }
+    *out = LIST_V(l);
+    return true;
+}
+static bool n_map(int argc, Value *a, Value *out) {
+    NEED_ARGS("map", 1);
+    if (a[0].t != V_MAP && a[0].t != V_LIST)
+        return nerr("map(): %s 값은 맵으로 바꿀 수 없습니다 (맵이나 [[키, 값], ...] 리스트만 됩니다)", value_type_name(a[0]));
+    Map *m = map_new();
+    if (a[0].t == V_MAP) {
+        Map *src = a[0].as.m;
+        for (int i = 0; i < src->count; i++)
+            if (src->entries[i].key.t != V_UNDEF) map_set(m, src->entries[i].key, src->entries[i].val);
+    } else {
+        List *src = a[0].as.l;
+        for (int i = 0; i < src->count; i++) {
+            Value pair = src->items[i];
+            if (pair.t != V_LIST || pair.as.l->count != 2)
+                return nerr("map(): 리스트의 원소는 [키, 값] 꼴이어야 합니다 (%d번 위치의 원소가 아닙니다)", i);
+            Value k = pair.as.l->items[0];
+            if (!valid_key(k)) return nerr("map(): 맵의 키는 문자열, 숫자, 불리언만 쓸 수 있습니다");
+            if (reserved_key_value(k)) return nerr("map(): " RESERVED_KEY_MSG, k.as.s->chars);
+            map_set(m, k, pair.as.l->items[1]);
+        }
+    }
+    *out = MAP_V(m);
+    return true;
+}
+
 /* split(문자열, 구분자). 구분자가 ""이면 글자 하나씩 나눈다 */
+
 static bool n_split(int argc, Value *a, Value *out) {
     NEED_ARGS("split", 2);
     if (a[0].t != V_STR || a[1].t != V_STR) return nerr("split(): split(문자열, 구분자) 형태로 써야 합니다");
@@ -3573,8 +3684,8 @@ int main(int argc, char **argv) {
     static const struct { const char *name; NativeFn fn; } natives[] = {
         {"clock", n_clock}, {"sqrt", n_sqrt}, {"floor", n_floor}, {"len", n_len},
         {"push", n_push}, {"pop", n_pop}, {"remove", n_remove}, {"keys", n_keys},
-        {"values", n_values}, {"str", n_str}, {"num", n_num}, {"type", n_type},
-        {"join", n_join}, {"split", n_split}, {"input", n_input},
+        {"values", n_values}, {"type", n_type},
+        {"split", n_split}, {"input", n_input},
         {"to_json", n_to_json}, {"from_json", n_from_json}, {"gc", n_gc},
     };
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);

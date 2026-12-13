@@ -54,10 +54,10 @@ for i in 0..5 {
 
 # ---- 문자열 ----
 for ch in "한글ok" { print(ch) }
-print(len("한글ok"), "글" in "한글", join(["a", "b", "c"], "-"))
+print(len("한글ok"), "글" in "한글", string(["a", "b", "c"], "-"))
 print(split("a,b,,c", ","), split("가나다", ""))
 fn print_me() { return 1 }
-print(str(3.5) + "!", num("42") + 1, num("abc"), type([]), type({}), type(print_me))
+print(string(3.5) + "!", number("42") + 1, number("abc"), type([]), type({}), type(print_me))
 
 # ---- 복합 대입 ----
 let x = 10
@@ -104,3 +104,9 @@ print([1, 2] in [[1, 2], [3]])
 let 기본값 = {색: "파랑", 크기: 10}
 let 설정 = 기본값 + {크기: 20, 굵게: true}     # 같은 키는 오른쪽 값이 이긴다
 print(설정, 기본값)
+
+# ---- 유형 변환: 유형 이름을 함수처럼 부른다 ----
+print(string(29) + "살", string(["a", "b", "c"], "-"))
+print(number("3.5") + 1, number("abc"), int("-2.9"), int(7.9))
+print(bool(0), bool(nil), list("가나"), list({x: 1, y: 2}))
+print(map([["a", 1], ["b", 2]]), list([1, 2]) == [1, 2])

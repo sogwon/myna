@@ -110,7 +110,20 @@ fn 요약(글: string) -> {제목: string, 핵심: [string]} {
 - `["a", "b"]`처럼 문자열을 나열한 리스트는 "이 문자열들 중 하나"라는 유형입니다. 둘 이상 적어야 하고, `[T]`(T의 리스트)와는 안에 문자열이 오는지로 구분합니다. `"a"|"b"` 표기는 없습니다.
 - 유형 이름 `int number string bool any list map`은 예약어라서 변수나 함수 이름으로 쓸 수 없습니다.
 - 예약어와 같은 글자는 맵의 키로 쓸 수 없습니다. `{list: 1}`, `{${"if"}: 1}`, `m[free] = 1`은 모두 오류이고, `from_json`이나 에이전트의 답에 그런 키가 들어 있어도 오류입니다.
-- 내장 함수: `print len push pop remove keys values str num type join split input to_json from_json gc` 등
+- 내장 함수: `print len push pop remove keys values type split input to_json from_json gc` 등
+- 유형 변환: 유형 이름을 함수처럼 부른다 (`str`, `num`, `join`은 없어졌다)
+
+  | 호출 | 결과 |
+  |---|---|
+  | `string(값)` | 값을 글자로. `string(29)` → `"29"` |
+  | `string(리스트, 구분자)` | 원소를 구분자로 이어서. `string(["a", "b"], ", ")` → `"a, b"` |
+  | `number(값)` | 숫자로. `number("3.5")` → `3.5`, 숫자로 읽을 수 없는 문자열은 `nil`, `true`/`false`는 `1`/`0` |
+  | `int(값)` | 정수로, 소수점 아래는 버림. `int("-2.9")` → `-2` |
+  | `bool(값)` | `nil`과 `false`만 `false`, 나머지는 `true` (`0`과 `""`도 `true`) |
+  | `list(값)` | 리스트는 복사, 문자열은 글자들, 맵은 키들. `list("가나")` → `["가", "나"]` |
+  | `map(값)` | 맵은 복사, `[[키, 값], ...]` 리스트는 맵으로. `map([["a", 1]])` → `{a: 1}` |
+
+  바꿀 수 없는 종류의 값(`number([1])`, `list(3)` 등)은 실행 오류다. 복사는 얕은 복사다.
 
 ## 변수 해제
 
