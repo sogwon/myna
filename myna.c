@@ -3417,14 +3417,11 @@ static bool n_input(int argc, Value *a, Value *out) {
     if (argc == 1) { print_value(a[0]); fflush(stdout); }
     Buf b = {0};
     int c;
-    bool any = false;
-    while ((c = getchar()) != EOF) {
-        any = true;
+    while ((c = getchar()) != EOF) {                /* 입력이 끝났으면(EOF) 빈 문자열. 언제나 문자열을 돌려준다 */
         if (c == '\n') break;
         char ch = (char)c;
         buf_add(&b, &ch, 1);
     }
-    if (!any) { *out = NIL_V; free(b.p); return true; }
     if (b.len && b.p[b.len - 1] == '\r') b.len--;
     *out = STR_V(str_new(b.p ? b.p : "", b.len));
     free(b.p);
