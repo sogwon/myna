@@ -3120,8 +3120,8 @@ static bool n_len(int argc, Value *a, Value *out) {
 }
 /* ---------- 리스트와 맵의 메서드 ----------
  * 리스트와 맵은 연산자(+, -)가 아니라 메서드로만 바꾼다. 대상.이름(인자) 형태로만 부른다.
- *   xs.shift()          앞에서 빼기 (뺀 값을 돌려준다)
- *   xs.pop()            뒤에서 빼기 (뺀 값을 돌려준다)
+ *   xs.shift()          앞에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil)
+ *   xs.pop()            뒤에서 빼기 (뺀 값을 돌려준다. 빈 리스트면 nil)
  *   xs.push(값)         뒤에 더하기. 값이 리스트면 그 원소들을 뒤에 잇는다
  *                       (리스트 자체를 원소 하나로 넣으려면 한 번 더 감싼다: xs.push([[1, 2]]))
  *   m.set(키, 값)       키:값 추가 (있는 키면 값을 바꾼다)
@@ -3149,7 +3149,7 @@ static bool n_push(int argc, Value *a, Value *out) {
 static bool n_pop(int argc, Value *a, Value *out) {
     (void)argc;
     if (a[0].t != V_LIST) return nerr("pop(): 리스트에만 쓸 수 있습니다");
-    if (a[0].as.l->count == 0) return nerr("pop(): 빈 리스트입니다");
+    if (a[0].as.l->count == 0) { *out = NIL_V; return true; }   /* 빈 리스트면 nil */
     *out = a[0].as.l->items[--a[0].as.l->count];
     return true;
 }
@@ -3157,7 +3157,7 @@ static bool n_shift(int argc, Value *a, Value *out) {
     (void)argc;
     if (a[0].t != V_LIST) return nerr("shift(): 리스트에만 쓸 수 있습니다");
     List *l = a[0].as.l;
-    if (l->count == 0) return nerr("shift(): 빈 리스트입니다");
+    if (l->count == 0) { *out = NIL_V; return true; }           /* 빈 리스트면 nil */
     *out = l->items[0];
     memmove(&l->items[0], &l->items[1], sizeof(Value) * (l->count - 1));
     l->count--;
