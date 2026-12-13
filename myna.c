@@ -28,6 +28,7 @@
  *       agent 검토자 = codex {model: "..."}
  *       let n = ask(검토자) -> int 뒤에 주석 모양의 프롬프트 블록 (안에서 ${식} 사용)
  *   - free 이름: 변수를 명시적으로 해제한다 (값은 다음 GC 때 회수)
+ *   - 호출은 반드시 괄호를 붙인다: print(값, ...), ask(), ask(이름)
  *
  * 속도를 위한 설계:
  *   - 지역/전역 변수는 컴파일 시점에 번호로 바뀐다 (실행 중 이름 조회 없음).
@@ -1669,7 +1670,7 @@ static void map_lit(bool ca) {
 
 // ---------- ask: 에이전트 호출 ----------
 //   ask(이름) -> 유형 /* 프롬프트 */
-//   ask() -> 유형 /* ... */   ask -> 유형 /* ... */     기본(처음 선언한) 에이전트
+//   ask() -> 유형 /* ... */                                기본(처음 선언한) 에이전트. 괄호는 생략할 수 없다
 //   ask(이름) /* ... */                                   유형을 생략하면 string
 // 프롬프트는 주석 모양의 블록에 적는다. 코드가 아니라 글이며, 여러 줄을 쓸 수 있고
 // 공통 들여쓰기는 걷어낸다. ${식}은 그 자리에 식의 값을 넣는다 (리스트와 맵은 JSON으로).
@@ -1769,18 +1770,21 @@ static int prompt_body(void) {
 static void agent_call(bool ca) {
     (void)ca;
     int idx = 0;
-    if (match(T_LPAREN)) {
-        if (match(T_IDENT)) {
-            idx = -1;
-            for (int i = 0; i < nagents; i++)
-                if ((int)strlen(agents[i].name) == P.prev.len && memcmp(agents[i].name, P.prev.start, P.prev.len) == 0) idx = i;
-            if (idx < 0) {
-                error("선언하지 않은 에이전트입니다. 파일 맨 위에 'agent 이름 = 종류'로 선언하세요");
-                idx = 0;
-            }
-        }
-        consume(T_RPAREN, "ask( 뒤에는 에이전트 이름과 ')'가 와야 합니다 (비워 두면 기본 에이전트)");
+    if (!check(T_LPAREN)) {
+        error("ask는 반드시 괄호를 붙여 씁니다:  ask() 또는 ask(이름)");
+        return;
     }
+    advance();
+    if (match(T_IDENT)) {
+        idx = -1;
+        for (int i = 0; i < nagents; i++)
+            if ((int)strlen(agents[i].name) == P.prev.len && memcmp(agents[i].name, P.prev.start, P.prev.len) == 0) idx = i;
+        if (idx < 0) {
+            error("선언하지 않은 에이전트입니다. 파일 맨 위에 'agent 이름 = 종류'로 선언하세요");
+            idx = 0;
+        }
+    }
+    consume(T_RPAREN, "ask( 뒤에는 에이전트 이름과 ')'가 와야 합니다 (비워 두면 기본 에이전트)");
     if (nagents == 0) error("선언한 에이전트가 없습니다. 파일 맨 위에 'agent claude'처럼 선언하세요");
 
     Value ty = NIL_V;
@@ -1800,6 +1804,24 @@ static void agent_call(bool ca) {
     if (ty.t == V_NIL) op(OP_NIL); else emit_const(ty);
     int nparts = prompt_body();
     op8(OP_CALL, 2 + nparts);
+}
+
+/* print(값, ...): 값들을 빈칸으로 띄워 한 줄에 출력한다. 결과 값은 nil.
+ * 다른 함수 호출과 같이 반드시 괄호를 붙여야 한다 */
+static void print_call(bool ca) {
+    (void)ca;
+    if (!check(T_LPAREN)) {
+        error("print는 함수입니다. print(값, ...) 형태로 괄호를 붙여 쓰세요");
+        return;
+    }
+    advance();
+    int n = 0;
+    if (!check(T_RPAREN)) {
+        do { expression(); n++; } while (match(T_COMMA));
+    }
+    consume(T_RPAREN, "print( 뒤에 ')'가 필요합니다");
+    if (n > 255) error("print 인자가 너무 많습니다");
+    op8(OP_PRINT, n);
 }
 
 /* agent는 선언에만 쓴다. 식 자리에 나오면 ask로 쓰라고 알려 준다 */
@@ -1830,6 +1852,7 @@ static Rule rules[] = {
     [T_NOT]      = {unary,    NULL,   PR_NONE},
     [T_IDENT]    = {variable, NULL,   PR_NONE},
     [T_ASK]      = {agent_call, NULL, PR_NONE},
+    [T_PRINT]    = {print_call, NULL, PR_NONE},
     [T_AGENT]    = {agent_misuse, NULL, PR_NONE},
     [T_STRING]   = {string,   NULL,   PR_NONE},
     [T_NUMBER]   = {number,   NULL,   PR_NONE},
@@ -1976,12 +1999,6 @@ static void return_stmt(void) {
     op(OP_RETURN);
 }
 
-static void print_stmt(void) {
-    int n = 0;
-    do { expression(); n++; } while (match(T_COMMA));
-    if (n > 255) error("print 인자가 너무 많습니다");
-    op8(OP_PRINT, n);
-}
 
 static void expr_stmt(void) {
     expression();
@@ -2027,8 +2044,7 @@ static void free_stmt(void) {
 }
 
 static void statement(void) {
-    if (match(T_PRINT))         print_stmt();
-    else if (match(T_IF))       if_stmt();
+    if (match(T_IF))            if_stmt();
     else if (match(T_WHILE))    while_stmt();
     else if (match(T_FOR))      for_stmt();
     else if (match(T_FREE))     free_stmt();
@@ -2717,6 +2733,7 @@ static bool run(Fn *script) {
         }
         putchar('\n');
         sp -= n;
+        PUSH(NIL_V);                            /* print(...)는 식이므로 결과 값 nil을 남긴다 */
         NEXT();
     }
 

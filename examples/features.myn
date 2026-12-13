@@ -3,27 +3,27 @@
 # ---- 리스트 ----
 let 과일 = ["사과", "배", "귤"]
 push(과일, "포도")
-print 과일, len(과일)
-print 과일[0], 과일[-1]          # 음수 인덱스는 뒤에서부터
+print(과일, len(과일))
+print(과일[0], 과일[-1])          # 음수 인덱스는 뒤에서부터
 과일[1] = "복숭아"
-print 과일
+print(과일)
 
 for f in 과일 {
   if f == "귤" { continue }
-  print "-", f
+  print("-", f)
 }
 
 # ---- 맵 ----
 let 사람 = {이름: "민지", 나이: 29, "취미": ["등산", "독서"]}
-print 사람
-print 사람.이름, 사람["나이"]
+print(사람)
+print(사람.이름, 사람["나이"])
 사람.나이 += 1
 사람.도시 = "서울"
-print 사람.나이, 사람.도시, 사람.없는키
-print "도시" in 사람, "직업" in 사람
-for k in 사람 { print k, "=>", 사람[k] }
+print(사람.나이, 사람.도시, 사람.없는키)
+print("도시" in 사람, "직업" in 사람)
+for k in 사람 { print(k, "=>", 사람[k]) }
 remove(사람, "취미")
-print keys(사람), values(사람)
+print(keys(사람), values(사람))
 
 # ---- 단어 세기 ----
 fn word_count(text) {
@@ -33,7 +33,7 @@ fn word_count(text) {
   }
   return counts
 }
-print word_count("나는 오늘 나는 내일 오늘 나는")
+print(word_count("나는 오늘 나는 내일 오늘 나는"))
 
 # ---- break / continue / while ----
 let n = 0
@@ -41,38 +41,38 @@ while true {
   n += 1
   if n % 2 == 0 { continue }
   if n > 7 { break }
-  print "홀수", n
+  print("홀수", n)
 }
 
 # ---- 중첩 반복과 break ----
 for i in 0..5 {
   for j in 0..5 {
     if j > i { break }
-    if j == i { print i, j }
+    if j == i { print(i, j) }
   }
 }
 
 # ---- 문자열 ----
-for ch in "한글ok" { print ch }
-print len("한글ok"), "글" in "한글", join(["a", "b", "c"], "-")
-print split("a,b,,c", ","), split("가나다", "")
+for ch in "한글ok" { print(ch) }
+print(len("한글ok"), "글" in "한글", join(["a", "b", "c"], "-"))
+print(split("a,b,,c", ","), split("가나다", ""))
 fn print_me() { return 1 }
-print str(3.5) + "!", num("42") + 1, num("abc"), type([]), type({}), type(print_me)
+print(str(3.5) + "!", num("42") + 1, num("abc"), type([]), type({}), type(print_me))
 
 # ---- 복합 대입 ----
 let x = 10
 x -= 3
 x *= 2
 x /= 7
-print x
+print(x)
 
 # ---- not 은 비교보다 약하게 ----
-print not 1 == 2, not (1 == 1)
+print(not 1 == 2, not (1 == 1))
 
 # ---- 리스트 안의 리스트, 자기 자신을 담은 리스트 ----
 let 행렬 = [[1, 2], [3, 4]]
 행렬[1][0] = 30
-print 행렬, 행렬[1]
+print(행렬, 행렬[1])
 let 자기 = []
 push(자기, 자기)
-print 자기
+print(자기)

@@ -12,10 +12,10 @@ agent 코덱스 = codex
 let 합 = ask(claude) -> int /*
   1부터 100까지 3의 배수의 합은?
 */
-print 합 + 1                              # 진짜 정수라서 바로 계산
+print(합 + 1)                              # 진짜 정수라서 바로 계산
 
 let 리뷰 = "배송은 느렸지만 품질은 최고예요"
-if ask(코덱스) -> "긍정"|"부정"|"중립" /* 이 리뷰의 감정은? ${리뷰} */ == "긍정" { print "좋은 리뷰" }
+if ask(코덱스) -> "긍정"|"부정"|"중립" /* 이 리뷰의 감정은? ${리뷰} */ == "긍정" { print("좋은 리뷰") }
 ```
 
 ## 빌드와 실행
@@ -69,7 +69,7 @@ ask(에이전트 이름) -> 돌려받을 유형 /*
 */
 ```
 
-- `ask(이름)`의 이름을 비우거나(`ask()`) 괄호째 생략하면(`ask`) 기본 에이전트를 씁니다.
+- 이름을 비운 `ask()`는 기본 에이전트를 씁니다. 괄호는 생략할 수 없습니다.
 - `-> 유형`을 생략하면 답을 문자열로 받습니다. 유형은 변수에 쓰는 표기와 같습니다: `int number string bool`, `[T]`, `{키: T}`, `"a"|"b"`, `T?`. 유형은 JSON Schema로 바뀌어 전달되고, 돌아온 값이 유형과 맞는지 한 번 더 검사합니다.
 - `/* */` 안은 주석이 아니라 에이전트에 보낼 글입니다. 여러 줄을 쓸 수 있고, 앞뒤 빈 줄과 공통 들여쓰기는 걷어냅니다.
 - `${식}`은 그 자리에 식의 값을 넣습니다(리스트와 맵은 JSON으로).
@@ -98,17 +98,18 @@ fn 요약(글: string) -> {제목: string, 핵심: [string]} {
 ## 언어 요약
 
 - 세미콜론 없는 한 줄 한 문장, `{ }` 블록, 한글 식별자
+- 호출은 반드시 괄호를 붙입니다: `print(값, ...)`, `ask()`, `f(x)`. `print x`나 괄호 없는 `ask`는 컴파일 오류입니다.
 - `agent`, `ask`, `let`, `free`, `fn`, `if/else`, `while`, `for x in 범위/리스트/맵/문자열`, `break`, `continue`
 - 리스트 `[1, 2]`, 맵 `{이름: "값"}`, 클로저 없는 일급 함수
 - 선택적 유형 표기: `int number string bool any list map fn`, `[T]`, `{키: T}`, `"a"|"b"`, `T?`. 적은 곳만 실행 중에 검사합니다.
-- 내장 함수: `len push pop remove keys values str num type join split input to_json from_json gc` 등
+- 내장 함수: `print len push pop remove keys values str num type join split input to_json from_json gc` 등
 
 ## 변수 해제
 
 변수는 `let`으로 선언하고, 다 쓴 변수는 `free`로 해제할 수 있습니다.
 
 ```myna
-let 로그 = ask -> [string] /* 로그 파일을 읽어줘 */
+let 로그 = ask() -> [string] /* 로그 파일을 읽어줘 */
 let 개수 = len(로그)
 free 로그              # 여기서부터 '로그'는 없는 변수
 gc()                   # 바로 메모리를 돌려받고 싶을 때
