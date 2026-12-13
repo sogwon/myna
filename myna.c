@@ -517,31 +517,34 @@ static void buf_value(Buf *b, Value v, bool quote, int depth) {
 /* ---------- 로그 파일 ----------
  * 실행하는 동안 화면에 오간 것을 로그 파일에도 그대로 남긴다. 일시는 시작과 종료 줄에만 적는다:
  *
+ *   # 스크립트파일명
  *   (빈 줄)
- *   스크립트파일명 시작 yyyy-mm-dd hh:mm:ss
+ *   (yyyy-mm-dd hh:mm:ss 시작)
  *   (빈 줄)
  *   print()가 출력한 줄, input()의 안내 글과 입력받은 글, 오류 메시지 — 화면에 나온 그대로
  *   log(값, ...)로 남긴 줄 — 화면에는 없고 로그에만
  *   [ask] 에이전트이름: 보낸 프롬프트 (100자까지, 넘으면 말줄임표)
  *   [answer] 에이전트이름: 돌려받은 결과
  *   (빈 줄)
- *   스크립트파일명 종료 yyyy-mm-dd hh:mm:ss
+ *   (yyyy-mm-dd hh:mm:ss 종료)
  *
+ * 앞선 실행의 기록이 있으면 "# 스크립트파일명" 앞에 빈 줄을 하나 둔다.
  * 로그 파일은 --log 경로 로 정하고, 정하지 않으면 스크립트 이름의 .myn을 .log로 바꾼 파일이다.
  * 파일은 처음 쓸 때 열고, 실행할 때마다 뒤에 이어 쓴다. 열 수 없으면 한 번 알리고 기록을 끈다 */
 static char *log_path;
 static const char *log_script = "";             /* 실행 중인 스크립트 파일 이름 (폴더 제외) */
 static FILE *log_file;
 static bool log_off;
-static void log_stamp(const char *what, const char *before, const char *after) {
+static void log_stamp(const char *what) {        /* "(yyyy-mm-dd hh:mm:ss 시작)" 한 줄 */
     char stamp[32];
     time_t now = time(NULL);
     strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    fprintf(log_file, "%s%s %s %s\n%s", before, log_script, what, stamp, after);
+    fprintf(log_file, "(%s %s)\n", stamp, what);
 }
 static void log_close(void) {                   /* 프로그램이 끝날 때 (정상 종료든 오류든) 종료 줄을 쓴다 */
     if (!log_file) return;
-    log_stamp("종료", "\n", "");
+    fputc('\n', log_file);
+    log_stamp("종료");
     fclose(log_file);
     log_file = NULL;
 }
@@ -554,7 +557,11 @@ static bool log_open(void) {
         fprintf(stderr, "로그 파일 '%s'을(를) 열 수 없어 기록하지 않습니다: %s\n", log_path, strerror(errno));
         return false;
     }
-    log_stamp("시작", "\n", "\n");
+    fseek(log_file, 0, SEEK_END);
+    if (ftell(log_file) > 0) fputc('\n', log_file); /* 앞선 실행의 기록과 한 줄 띄운다 */
+    fprintf(log_file, "# %s\n\n", log_script);
+    log_stamp("시작");
+    fputc('\n', log_file);
     atexit(log_close);
     return true;
 }
