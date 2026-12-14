@@ -40,10 +40,15 @@ jobs:
       - name: Check the file type script (Linux)
         if: runner.os == 'Linux'
         run: |
-          command -v xdg-mime update-mime-database >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xdg-utils shared-mime-info; }
+          if ! command -v xdg-mime >/dev/null || ! command -v update-mime-database >/dev/null; then
+            sudo apt-get update -q && sudo apt-get install -y -q xdg-utils shared-mime-info
+          fi
           mkdir -p "$HOME/.local/share/applications"
           printf '[Desktop Entry]\nType=Application\nName=Test editor\nExec=true %%f\nMimeType=text/plain;\n' > "$HOME/.local/share/applications/myna-test.desktop"
-          sh skills/myna/scripts/open-myn-with.sh myna-test.desktop
+          sh skills/myna/scripts/open-myn-with.sh myna-test.desktop || {
+            xdg-mime --version; echo "desktop=[$XDG_CURRENT_DESKTOP] config=[$XDG_CONFIG_HOME] data=[$XDG_DATA_HOME] dirs=[$XDG_DATA_DIRS]"
+            find "$HOME/.config" "$HOME/.local/share" -name 'mimeapps.list' -o -name 'defaults.list' | while read f; do echo "== $f"; cat "$f"; done
+            xdg-mime query filetype examples/demo.myn; sh -x "$(command -v xdg-mime)" query default text/x-myna 2>&1 | tail -40; exit 1; }
           ! sh skills/myna/scripts/open-myn-with.sh no-such-app.desktop
       - name: Check the file type script (macOS)
         if: runner.os == 'macOS'
