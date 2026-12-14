@@ -43,7 +43,7 @@ There are three basic rules.
 
 - Write one statement per line. There are no semicolons.
 - From `#` to the end of the line is a comment.
-- Names (variables, functions) can be written in Korean.
+- Names (variables, functions) can be written in any language, not only in English letters.
 
 ## 3. Values and variables
 
@@ -128,11 +128,7 @@ queue.sort()               # sort from the smallest value
 print(queue)               # [1, 2, 7]
 ```
 
-Things to know:
-
-- You cannot join lists with `+`. Use `push`.
-- When `push` is given a list, the elements inside go in one by one. To put the whole list in as a single element, wrap it once more: `table.push([[1, 2]])`.
-- `pop()` or `shift()` on an empty list gives `nil`.
+Every method, with what it returns, is listed in the [grammar reference](grammar.md).
 
 ## 6. Maps
 
@@ -171,8 +167,6 @@ scores.sort_by_value()         # sort by value
 print(scores)
 print(list(scores))            # the list of keys
 ```
-
-Text that matches a reserved word, such as `if`, `list`, or `string`, cannot be used as a key.
 
 ## 7. Conditions and loops
 
@@ -235,15 +229,7 @@ let age: int? = nil                   # int or nil
 print(average([90, 85.5]), name, age)
 ```
 
-| Type annotation | Meaning |
-|---|---|
-| `int` `number` `string` `bool` `any` `list` `map` `fn` | Basic types |
-| `[string]` | A list of strings |
-| `{name: string, age: int}` | A map that has those keys (in a type, keys do not take quotes) |
-| `["positive", "negative"]` | One of these strings |
-| `int?` | `int` or `nil` |
-
-If a type does not match, the run stops and tells you what was wrong.
+The other type notations are listed in the [grammar reference](grammar.md).
 
 ## 9. Asking an agent
 
@@ -258,9 +244,6 @@ agent coder = codex                                      # Codex CLI
 agent gem = gemini                                       # Gemini CLI
 agent mine = cli {cmd: "my-agent", args: ["--quiet"]}    # any other program
 ```
-
-The options are `cmd` (the executable), `args`, `model`, `system` (system prompt), and `dir` (working folder),
-and `claude` also has `tools`, `permission`, and `bare`.
 
 ### Calling
 
@@ -281,11 +264,8 @@ let schedule = ask(claude) -> [{time: string, place: string}] /*
 for item in schedule { print(item["time"], item["place"]) }
 ```
 
-- If you leave the name empty, as in `ask()`, the default agent is asked.
-- If you write `-> type`, you receive a value of that shape; if you omit it, you receive a string.
 - What is inside `/* */` is not a comment but the text sent to the agent. It can span multiple lines.
 - `${expr}` inside the text is replaced by its value. Lists and maps go in as JSON.
-- `ask` can be used anywhere a value is needed: `if ask() -> bool /* ... */ { ... }`.
 
 Wrapping a call in a function makes it handy to use.
 
@@ -327,9 +307,6 @@ await(summaries)
 for s in summaries { print(s) }
 ```
 
-- To reuse a variable, just assign again without `let`: `pros = async ask() -> [string] /* ... */`.
-- If an agent fails, the error appears at the line where its value is waited for.
-- At most 8 agents run at the same time; the next `async ask` waits for a free place. Agents still running when the script ends are stopped.
 - Agents that change files in the same folder at the same time can overwrite each other. Use `async` for reading and thinking, or give each agent its own folder with the `dir` option.
 
 ### Trying it without installing anything
@@ -353,27 +330,6 @@ sleep(0.5)                           # pause for 0.5 seconds
 
 Everything that appears on the screen during a run is **also written to the log file automatically.**
 The log file is created next to the script under the same name (`a.myn` → `a.log`), and you can change it with `--log`.
-
-```sh
-./myna --log run.log script.myn arg1 arg2
-```
-
-```
-# script.myn
-
-(2026-01-02 03:04:05 start)
-
-Name: Minji
-received Minji 29
-[ask] claude: Pull out the key points of the following text in at most three lines. …
-[answer] claude: ["first", "second"]
-
-(2026-01-02 03:04:12 end)
-```
-
-- `print` output, the prompt text and input of `input`, and error messages are recorded exactly as they appeared on screen.
-- A prompt sent to an agent is recorded as `[ask]`, up to 100 characters, and the returned result as `[answer]`.
-- The file is not cleared on each run; new output is appended to the end.
 
 ## 11. Freeing variables
 

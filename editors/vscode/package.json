@@ -1,0 +1,35 @@
+{
+  "name": "myna",
+  "displayName": "Myna",
+  "description": "Syntax highlighting and editor settings for Myna (.myn) files",
+  "version": "1.0.0",
+  "publisher": "sogwon",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/sogwon/myna" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "myna",
+        "aliases": ["Myna", "myna"],
+        "extensions": [".myn"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "myna",
+        "scopeName": "source.myna",
+        "path": "./syntaxes/myna.tmLanguage.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[myna]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": false
+      }
+    }
+  }
+}
