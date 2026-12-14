@@ -39,6 +39,11 @@ update-mime-database "$data/mime" >/dev/null
 
 xdg-mime default "$app" text/x-myna
 
-now="$(xdg-mime query default text/x-myna)"
+now="$(xdg-mime query default text/x-myna 2>/dev/null || true)"
+if [ "$now" != "$app" ]; then
+  # Outside a desktop session xdg-mime cannot read the setting back; look at the file it wrote.
+  config="${XDG_CONFIG_HOME:-$HOME/.config}"
+  if grep -q "^text/x-myna=$app;\{0,1\}\$" "$config/mimeapps.list" 2>/dev/null; then now="$app"; fi
+fi
 echo ".myn files now open with: $now"
 [ "$now" = "$app" ]
