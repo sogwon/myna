@@ -20,6 +20,8 @@ if ask(coder) -> ["positive", "negative", "neutral"] /* What is the sentiment of
 
 ## Build and run
 
+Ready-built programs for Linux, macOS, and Windows are on the [releases page](https://github.com/sogwon/myna/releases). To build it yourself:
+
 ```sh
 cc -O2 -o myna myna.c -lm            # Windows: gcc -O2 -o myna.exe myna.c
 ./myna examples/demo.myn
