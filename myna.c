@@ -13,7 +13,7 @@
  *   source code → [lexer] → tokens → [compiler (Pratt parser)] → bytecode → [VM]
  *
  * Added in v0.2:
- *   - lists [1, 2, 3], maps {name: "value"}, indexing a[i], fields m.name
+ *   - lists [1, 2, 3], maps {"name": "value"}, indexing a[i]
  *   - for x in list/map/string, break, continue
  *   - compound assignment += -= *= /=, membership test x in y
  *   - mark-sweep garbage collector (strings, lists, maps)
@@ -567,7 +567,7 @@ static void buf_value(Buf *b, Value v, bool quote, int depth) {
  *
  * If records from an earlier run exist, one blank line is put before "# script-file-name".
  * The log file is set with --log path; otherwise it is the script name with .myn replaced by .log.
- * The file is opened on first write and appended to on every run. If it cannot be opened, this is reported once and logging is turned off */
+ * The file is opened when the run starts and appended to on every run. If it cannot be opened, this is reported once and logging is turned off */
 static char *log_path;
 static const char *log_script = "";             /* file name of the running script (without the folder) */
 static FILE *log_file;
@@ -1948,7 +1948,6 @@ static void index_(bool can_assign) {
     finish_index(can_assign);
 }
 
-/* m.name is the same as m["name"] */
 /* There is no m.name notation. Map values are read and written only as m["name"] or m[keyvar] */
 /* List and map methods. Called only in the form target.name(args) */
 static const struct { const char *name; NativeFn fn; int min, max; } methods[] = {
@@ -3580,7 +3579,7 @@ static bool n_split(int argc, Value *a, Value *out) {
     *out = LIST_V(l);
     return true;
 }
-/* input() or input(prompt): reads one line. nil at end of input */
+/* input() or input(prompt): reads one line. An empty string at end of input */
 static bool n_input(int argc, Value *a, Value *out) {
     if (argc > 1) return nerr("input(): takes 0 or 1 argument");
     if (argc == 1) { print_value(a[0]); fflush(stdout); }
@@ -4383,6 +4382,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) define_native(natives[i].name, natives[i].fn);
 
     char *src = read_file(path);
+    log_open();                         /* the start line carries the time the run began, even if nothing is printed */
     Fn *script = compile(src);          /* the GC is off during compilation */
     if (!script) return 65;
     if (dump) { disassemble(script); return 0; }
