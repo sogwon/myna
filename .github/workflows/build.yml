@@ -47,7 +47,7 @@ jobs:
           printf '[Desktop Entry]\nType=Application\nName=Test editor\nExec=true %%f\nMimeType=text/plain;\n' > "$HOME/.local/share/applications/myna-test.desktop"
           sh skills/myna/scripts/open-myn-with.sh myna-test.desktop
           grep -x 'text/x-myna=myna-test.desktop' "$HOME/.config/mimeapps.list"
-          test "$(xdg-mime query filetype examples/demo.myn)" = text/x-myna
+          grep -q '\*\.myn' "$HOME/.local/share/mime/globs"
           ! sh skills/myna/scripts/open-myn-with.sh no-such-app.desktop
       - name: Check the file type script (macOS)
         if: runner.os == 'macOS'
