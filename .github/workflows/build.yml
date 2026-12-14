@@ -1,0 +1,47 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cc -O2 -Wall -Wextra -Werror -o myna myna.c -lm
+      - name: Check
+        run: sh test/check.sh ./myna
+      - name: Build without computed goto
+        run: cc -O2 -Wall -Wextra -Werror -DMYNA_SWITCH_DISPATCH -o myna-switch myna.c -lm
+      - name: Check without computed goto
+        run: sh test/check.sh ./myna-switch
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with GCC (MinGW)
+        shell: bash
+        run: gcc -O2 -Wall -Wextra -Werror -o myna.exe myna.c
+      - name: Check
+        shell: bash
+        run: sh test/check.sh ./myna.exe
+      - name: Build with MSVC
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /O2 /W3 /std:c11 /utf-8 /Fe:myna-msvc.exe myna.c
+      - name: Check the MSVC build
+        shell: bash
+        run: sh test/check.sh ./myna-msvc.exe

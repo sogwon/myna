@@ -3,6 +3,8 @@
 # The last argument is the prompt. When a type is given, "JSON Schema: {...}" is appended to the prompt.
 import json, os, sys
 
+sys.stdout.reconfigure(encoding="utf-8")   # Windows would otherwise answer in the system code page
+
 MARK = "JSON Schema: "
 argv = sys.argv[1:]
 full = argv[-1]

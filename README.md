@@ -3,7 +3,7 @@
 **Myna is an interpreted language with AI-agent calls built into the language itself.**
 You declare the agents you want to use with `agent` at the top of the file, then call them from ordinary code with `ask` and a prompt block (`/* */`). The result comes straight back as a value of the type you specified (number, string, list, or map), ready to use.
 
-It is a bytecode interpreter in a single C file (`myna.c`, about 4,400 lines) and builds with nothing but a C compiler, with no external libraries. Ordinary code runs 1.5 to 2 times faster than Python.
+It is a bytecode interpreter in a single C file (`myna.c`, about 4,900 lines) and builds with nothing but a C compiler, with no external libraries. Ordinary code runs 1.5 to 2 times faster than Python.
 
 ```myna
 agent claude                              # the first agent declared is the default
@@ -21,7 +21,7 @@ if ask(coder) -> ["positive", "negative", "neutral"] /* What is the sentiment of
 ## Build and run
 
 ```sh
-cc -O2 -o myna myna.c -lm
+cc -O2 -o myna myna.c -lm            # Windows: gcc -O2 -o myna.exe myna.c
 ./myna examples/demo.myn
 ./myna examples/sample.myn term1   # a sample that exercises most of the syntax (runs with a mock agent)
 ./myna -d examples/demo.myn          # show the compiled bytecode

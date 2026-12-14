@@ -1,0 +1,65 @@
+# Checks that prompts reach an agent program exactly as written, whatever characters they contain,
+# and that several agents can run at once. Needs node. Run from the repository root:
+#   ./myna test/args_test.myn           the program is started directly
+#   ./myna test/args_test.myn batch     Windows: through a batch file (line breaks cannot be passed)
+#   ./myna test/args_test.myn shim      Windows: through a batch file of the kind npm installs
+agent direct = cli {cmd: "node", args: ["test/echo_args.js"]}
+agent batch = cli {cmd: "test/echo_args.cmd"}
+agent shim = cli {cmd: "test/shim/echo"}
+agent elsewhere = cli {cmd: "node", args: ["../test/echo_args.js"], dir: "examples"}
+
+let mode = "direct"
+if len(args()) > 0 { mode = args()[0] }
+let failed = 0
+
+fn send(text: string) {
+  if mode == "batch" { return ask(batch) /* ${text} */ }
+  if mode == "shim" { return ask(shim) /* ${text} */ }
+  return ask(direct) /* ${text} */
+}
+
+fn check(name: string, text: string) {
+  let got = from_json(send(text))
+  if len(got) == 1 and got[0] == text {
+    print("ok", name)
+  } else {
+    print("FAILED", name, to_json(got))
+    failed += 1
+  }
+}
+
+check("plain", "hello world")
+check("quotes", "say \"hi\" and \"\" and \"")
+check("backslashes", "C:\\dir\\ and \\\\server\\ and \\\"x\\\" end\\")
+check("shell characters", "a & b | c > d < e ^ f ; g (h) !i! %PATH% %% %1 'j' `k` \$HOME ~ * & echo x")
+check("other languages", "한글 日本語 العربية é ✓")
+check("leading dash", "--version -p")
+let long = ""
+for i in 0..500 { long += "0123456789 " }
+check("long", long + "end")
+if mode != "batch" {
+  check("line breaks", "first line\nsecond line\n\nfourth\ttab")
+}
+
+# the working folder
+let there = from_json(ask(elsewhere) /* here */)
+if there[0] == "here" {
+  print("ok", "dir option")
+} else {
+  print("FAILED", "dir option")
+  failed += 1
+}
+
+# several at once: three one-second agents finish in about one second, not three
+let started = [async ask(direct) /* SLEEP 1 a */, async ask(direct) /* SLEEP 1 b */, async ask(direct) /* SLEEP 1 c */]
+await(started)
+if from_json(started[0])[0] == "SLEEP 1 a" and from_json(started[2])[0] == "SLEEP 1 c" {
+  print("ok", "async")
+} else {
+  print("FAILED", "async")
+  failed += 1
+}
+
+# an agent nobody waits for is stopped when the script ends
+let unused = async ask(direct) /* SLEEP 60 never */
+print("failed:", failed)

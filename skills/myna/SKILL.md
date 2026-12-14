@@ -21,6 +21,8 @@ git clone https://github.com/sogwon/myna && cd myna
 cc -O2 -o myna myna.c -lm        # needs only a C compiler
 ```
 
+On Windows build with `gcc -O2 -o myna.exe myna.c` (MinGW) or `cl /O2 /std:c11 /utf-8 myna.c` (MSVC).
+
 Then run it as `./myna` from that folder, or tell the user how to put it on their PATH. Do not install it system-wide without asking.
 
 ## Editor and file type

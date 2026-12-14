@@ -2,6 +2,8 @@
 # A mock program for tests that imitates the output format of Claude Code (claude -p --output-format json)
 import json, os, sys
 
+sys.stdout.reconfigure(encoding="utf-8")   # Windows would otherwise answer in the system code page
+
 argv = sys.argv[1:]
 schema = None
 opts = {}

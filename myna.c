@@ -47,6 +47,9 @@
  *   - on GCC/Clang, instructions are dispatched with computed goto.
  *   - the compiler fuses common instruction sequences into one.
  */
+#ifdef _MSC_VER
+#define _CRT_SECURE_NO_WARNINGS                /* the standard C functions are fine here */
+#endif
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
@@ -57,10 +60,33 @@
 #include <string.h>
 #include <time.h>
 #include <errno.h>
+
+/* ---------- platform ----------
+ * Everything that differs between Windows and POSIX (macOS, Linux) is behind these types and the
+ * functions in the "platform: processes" section: starting a program, waiting for it, stopping it,
+ * reading what it wrote, and sleeping. */
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <wchar.h>
+typedef struct { HANDLE h, job; } ProcId;         /* process handle, and the job that holds its whole process tree */
+typedef HANDLE FileH;
+#define NO_FILE NULL
+#else
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+typedef pid_t ProcId;
+typedef int FileH;
+#define NO_FILE (-1)
+#endif
+
+/* computed goto needs GCC or Clang. Define MYNA_SWITCH_DISPATCH to build the portable switch loop anyway */
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(MYNA_SWITCH_DISPATCH)
+#define MYNA_COMPUTED_GOTO 1
+#endif
 
 /* ============================================================
  * 0. Values and objects
@@ -101,8 +127,8 @@ struct Task {
     uint8_t state;
     bool text_mode;
     int id, agent;              /* serial number shown in the log; index into agents[] */
-    pid_t pid;
-    int outfd, errfd;           /* temp files that collect the process's stdout and stderr */
+    ProcId pid;
+    FileH outfd, errfd;            /* temp files that collect the process's stdout and stderr */
     int status;                 /* exit code, once the process has exited */
     char *exe;                  /* program name, for error messages */
     char *err;                  /* the error message, if the ask failed */
@@ -2824,7 +2850,7 @@ static bool run(Fn *script) {
                          if (TOP(0).t != V_NUM) ERR("comparison requires numbers"); \
                          bool r = sp[-1].as.n op k; sp--; if (!r) ip += d; } while (0)
 
-#if defined(__GNUC__) || defined(__clang__)
+#ifdef MYNA_COMPUTED_GOTO
     /* computed goto: each instruction jumps straight through the dispatch table (good for CPU branch prediction) */
 #define X(o, f) &&L_##o,
     static void *dispatch[] = { OPCODES(X) };
@@ -3220,7 +3246,7 @@ static bool run(Fn *script) {
         NEXT();
     }
 
-#if !(defined(__GNUC__) || defined(__clang__))
+#ifndef MYNA_COMPUTED_GOTO
         }
     }
 #endif
@@ -3635,15 +3661,14 @@ static bool n_log(int argc, Value *a, Value *out) {
     return true;
 }
 
+static void sleep_seconds(double seconds);
+
 /* sleep(seconds): pauses for that long. Fractions work too: sleep(0.5) */
 static bool n_sleep(int argc, Value *a, Value *out) {
     NEED_ARGS("sleep", 1);
     if (a[0].t != V_NUM || !(a[0].as.n >= 0) || a[0].as.n > 1e9) return nerr("sleep(): requires a number of seconds, 0 or greater");
     fflush(stdout);                                 /* flush the output so far before pausing */
-    struct timespec ts;
-    ts.tv_sec = (time_t)a[0].as.n;
-    ts.tv_nsec = (long)((a[0].as.n - (double)ts.tv_sec) * 1e9);
-    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
+    sleep_seconds(a[0].as.n);
     *out = NIL_V;
     return true;
 }
@@ -3705,7 +3730,32 @@ static void args_add(Args *a, const char *s) {
     a->v[a->n] = NULL;
 }
 
-static void read_all(int fd, Buf *b) {
+/* ---------- platform: processes ----------
+ * A started program. Its stdout and stderr go to temp files rather than pipes,
+ * so it never blocks on a full pipe while the script is busy with something else.
+ *
+ *   spawn_start(argv, dir, &p)   start a program without a shell; an error message on failure
+ *   proc_wait(pid)               wait for it to end; its exit code
+ *   proc_wait_any(pids, n, &c)   wait for any one of several; the index of the one that ended
+ *   proc_stop(pid)               stop it; its exit code
+ *   spawn_collect(&p, out, err)  read what a finished program wrote, and close its files
+ */
+typedef struct { ProcId pid; FileH outfd, errfd; } Proc;
+
+#ifndef _WIN32
+
+static void sleep_seconds(double seconds) {
+    struct timespec ts;
+    ts.tv_sec = (time_t)seconds;
+    ts.tv_nsec = (long)((seconds - (double)ts.tv_sec) * 1e9);
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
+}
+
+/* a path with a folder part that does not start at the root: ./x, dir/x */
+static bool path_is_relative(const char *path) { return strchr(path, '/') && path[0] != '/'; }
+static char *path_absolute(const char *path) { return realpath(path, NULL); }
+
+static void read_all(FileH fd, Buf *b) {
     char tmp[8192];
     for (;;) {
         ssize_t r = read(fd, tmp, sizeof tmp);
@@ -3715,25 +3765,22 @@ static void read_all(int fd, Buf *b) {
     }
 }
 
-/* A started program. Its stdout and stderr go to unlinked temp files rather than pipes,
- * so it never blocks on a full pipe while the script is busy with something else. */
-typedef struct { pid_t pid; int outfd, errfd; } Proc;
+static void fd_close(FileH fd) { close(fd); }
 
-static int temp_fd(void) {
+static FileH temp_fd(void) {
     char path[] = "/tmp/myna-XXXXXX";
     int fd = mkstemp(path);
-    if (fd < 0) return -1;
+    if (fd < 0) return NO_FILE;
     unlink(path);
     fcntl(fd, F_SETFD, FD_CLOEXEC);             /* other programs started later must not inherit it */
     return fd;
 }
 
-/* Starts a program without a shell. Returns an error message on failure */
 static const char *spawn_start(char **argv, const char *dir, Proc *p) {
-    int outfd = temp_fd(), errfd = temp_fd();
-    if (outfd < 0 || errfd < 0) {
-        if (outfd >= 0) close(outfd);
-        if (errfd >= 0) close(errfd);
+    FileH outfd = temp_fd(), errfd = temp_fd();
+    if (outfd == NO_FILE || errfd == NO_FILE) {
+        if (outfd != NO_FILE) close(outfd);
+        if (errfd != NO_FILE) close(errfd);
         return "cannot create a temporary file";
     }
     fflush(stdout);
@@ -3767,7 +3814,38 @@ static int exit_code(int st) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
 }
 
-/* Reads what a finished program wrote, and closes its files */
+static int proc_wait(ProcId pid) {
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    return exit_code(st);
+}
+
+static int proc_wait_any(const ProcId *pids, int n, int *code) {
+    for (;;) {
+        int st = 0;
+        pid_t pid = waitpid(-1, &st, 0);
+        if (pid < 0) { if (errno == EINTR) continue; return -1; }
+        for (int i = 0; i < n; i++)
+            if (pids[i] == pid) { *code = exit_code(st); return i; }
+    }
+}
+
+/* asks it to end, and forces it after two seconds */
+static int proc_stop(ProcId pid) {
+    int st = 0;
+    pid_t r = 0;
+    kill(pid, SIGTERM);
+    for (int i = 0; i < 100 && (r = waitpid(pid, &st, WNOHANG)) == 0; i++) usleep(20000);
+    if (r == 0) {
+        kill(pid, SIGKILL);
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    }
+    return exit_code(st);
+}
+
+/* Called once when the interpreter starts, with the script's arguments. Nothing to do here */
+static void platform_start(int argc, char **argv) { (void)argc; (void)argv; }
+
 static void spawn_collect(Proc *p, Buf *out, Buf *errb) {
     lseek(p->outfd, 0, SEEK_SET);
     read_all(p->outfd, out);
@@ -3775,8 +3853,429 @@ static void spawn_collect(Proc *p, Buf *out, Buf *errb) {
     lseek(p->errfd, 0, SEEK_SET);
     read_all(p->errfd, errb);
     close(p->errfd);
-    p->outfd = p->errfd = -1;
+    p->outfd = p->errfd = NO_FILE;
 }
+
+#else  /* ---------- Windows ---------- */
+
+static void sleep_seconds(double seconds) {
+    while (seconds > 1000000.0) { Sleep(1000000000u); seconds -= 1000000.0; }
+    Sleep((DWORD)(seconds * 1000.0 + 0.5));
+}
+
+static bool path_is_relative(const char *path) {
+    if (!strchr(path, '/') && !strchr(path, '\\')) return false;
+    if (path[0] == '/' || path[0] == '\\') return false;
+    return !(isalpha((unsigned char)path[0]) && path[1] == ':');
+}
+static char *path_absolute(const char *path) { return _fullpath(NULL, path, 0); }
+
+/* UTF-8 <-> UTF-16. The results are malloc'ed */
+static wchar_t *widen(const char *s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    wchar_t *w = xrealloc(NULL, (size_t)(n > 0 ? n : 1) * sizeof(wchar_t));
+    if (n <= 0 || !MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n)) w[0] = 0;
+    return w;
+}
+static char *narrow(const wchar_t *w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    char *s = xrealloc(NULL, (size_t)(n > 0 ? n : 1));
+    if (n <= 0 || !WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL)) s[0] = 0;
+    return s;
+}
+
+static void read_all(FileH fd, Buf *b) {
+    char tmp[8192];
+    DWORD r = 0;
+    while (ReadFile(fd, tmp, sizeof tmp, &r, NULL) && r > 0) buf_add(b, tmp, (int)r);
+}
+
+static void fd_close(FileH fd) { CloseHandle(fd); }
+
+/* a temp file that deletes itself when its last handle is closed */
+static FileH temp_fd(void) {
+    wchar_t dir[MAX_PATH + 1], name[MAX_PATH + 1];
+    DWORD n = GetTempPathW(MAX_PATH + 1, dir);
+    if (n == 0 || n > MAX_PATH) return NO_FILE;
+    if (!GetTempFileNameW(dir, L"myn", 0, name)) return NO_FILE;
+    HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h == INVALID_HANDLE_VALUE) { DeleteFileW(name); return NO_FILE; }
+    return h;
+}
+
+/* a copy of a handle that a child process inherits */
+static HANDLE inheritable(HANDLE h) {
+    HANDLE copy = NULL, me = GetCurrentProcess();
+    if (!DuplicateHandle(me, h, me, &copy, 0, TRUE, DUPLICATE_SAME_ACCESS)) return NULL;
+    return copy;
+}
+
+/* One argument, quoted the way a program started with CreateProcess takes its command line apart */
+static void win_quote(Buf *b, const char *arg) {
+    if (*arg && !strpbrk(arg, " \t\n\v\"")) { buf_str(b, arg); return; }
+    buf_add(b, "\"", 1);
+    for (const char *c = arg;; c++) {
+        int slashes = 0;
+        while (*c == '\\') { c++; slashes++; }
+        if (!*c) {                              /* backslashes before the closing quote are doubled */
+            for (int i = 0; i < slashes * 2; i++) buf_add(b, "\\", 1);
+            break;
+        }
+        if (*c == '"') {
+            for (int i = 0; i < slashes * 2 + 1; i++) buf_add(b, "\\", 1);
+        } else {
+            for (int i = 0; i < slashes; i++) buf_add(b, "\\", 1);
+        }
+        buf_add(b, c, 1);
+    }
+    buf_add(b, "\"", 1);
+}
+
+/* One argument for a batch file run through cmd.exe: quoted so that cmd.exe does not treat any character
+ * in it as a command. A line break cannot be passed this way; returns false for one. */
+static bool bat_quote(Buf *b, const char *arg) {
+    int slashes = 0;
+    if (strpbrk(arg, "\r\n")) return false;
+    buf_add(b, "\"", 1);
+    for (const char *c = arg; *c; c++) {
+        if (*c == '\\') {
+            slashes++;
+        } else {
+            if (*c == '"') {
+                for (int i = 0; i < slashes; i++) buf_add(b, "\\", 1);   /* 2n backslashes before a quote */
+                buf_add(b, "\"", 1);                                       /* and the quote itself doubled */
+            } else if (*c == '%') {
+                buf_str(b, "%%cd:~,");          /* an empty expansion, so that %NAME% is not replaced by cmd.exe */
+            }
+            slashes = 0;
+        }
+        buf_add(b, c, 1);
+    }
+    for (int i = 0; i < slashes; i++) buf_add(b, "\\", 1);
+    buf_add(b, "\"", 1);
+    return true;
+}
+
+static bool ends_with_i(const char *s, const char *end) {
+    size_t n = strlen(s), m = strlen(end);
+    return n >= m && _stricmp(s + n - m, end) == 0;
+}
+
+static bool file_exists(const char *path) {
+    wchar_t *w = widen(path);
+    DWORD attrs = GetFileAttributesW(w);
+    free(w);
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* Finds a program: as given, then with .exe, .com, .cmd, .bat added. A bare name is looked up along PATH
+ * only (not in the current folder); a name with a folder part is that file. The result is malloc'ed. */
+static char *find_program(const char *name) {
+    static const char *exts[] = { "", ".exe", ".com", ".cmd", ".bat" };
+    static wchar_t path_var[32767], found[32768];
+    const char *base = name;
+    bool has_dir = false;
+    for (const char *c = name; *c; c++)
+        if (*c == '/' || *c == '\\' || *c == ':') { base = c + 1; has_dir = true; }
+    if (!*base) return NULL;
+    if (!has_dir) {
+        DWORD n = GetEnvironmentVariableW(L"PATH", path_var, 32767);
+        if (n == 0 || n >= 32767) return NULL;
+    }
+    char *result = NULL;
+    for (int i = strchr(base, '.') ? 0 : 1; i < 5 && !result; i++) {
+        Buf file = {0};
+        buf_str(&file, name);
+        buf_str(&file, exts[i]);
+        if (has_dir) {
+            if (file_exists(file.p)) result = _fullpath(NULL, file.p, 0);
+        } else {
+            wchar_t *w = widen(file.p);
+            DWORD n = SearchPathW(path_var, w, NULL, 32768, found, NULL);
+            if (n > 0 && n < 32768) {
+                char *full = narrow(found);
+                if (file_exists(full)) result = full; else free(full);
+            }
+            free(w);
+        }
+        free(file.p);
+    }
+    return result;
+}
+
+/* Tools installed with npm are started by a small batch file ("shim") whose last line runs
+ *     "%_prog%"  "%dp0%\node_modules\...\cli.js" %*
+ * Running that through cmd.exe would lose line breaks in a prompt, so the program behind the shim is found
+ * and started directly. Returns the target (malloc'ed) or NULL if the file does not look like a shim. */
+static char *shim_target(const char *bat) {
+    static const char *marks[] = { "\"%dp0%\\", "\"%~dp0\\", "\"%~dp0" };
+    char *text = NULL, *target = NULL;
+    wchar_t *w = widen(bat);
+    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    Buf b = {0};
+    read_all(h, &b);
+    CloseHandle(h);
+    if (!b.p || b.len > 65536) { free(b.p); return NULL; }
+    text = b.p;
+    for (int m = 0; m < 3 && !target; m++) {
+        size_t mark_len = strlen(marks[m]);
+        for (char *at = strstr(text, marks[m]); at; at = strstr(at + 1, marks[m])) {
+            char *start = at + mark_len, *end = strchr(start, '"');
+            if (!end || end == start || end - start > 1000) continue;
+            char rel[1001];
+            memcpy(rel, start, (size_t)(end - start));
+            rel[end - start] = '\0';
+            if (strpbrk(rel, "%\r\n")) continue;
+            if (!ends_with_i(rel, ".js") && !ends_with_i(rel, ".mjs") && !ends_with_i(rel, ".cjs") && !ends_with_i(rel, ".exe")) continue;
+            if (ends_with_i(rel, "node.exe")) continue;
+            Buf path = {0};                     /* the folder of the batch file + the relative path */
+            const char *slash = bat, *c;
+            for (c = bat; *c; c++) if (*c == '/' || *c == '\\') slash = c + 1;
+            buf_add(&path, bat, (int)(slash - bat));
+            buf_str(&path, rel);
+            if (file_exists(path.p)) { free(target); target = path.p; }   /* the last one in the file wins */
+            else free(path.p);
+        }
+    }
+    free(text);
+    return target;
+}
+
+/* A script that starts with a "#!" line, as on macOS and Linux (#!/usr/bin/env python3), is run with the
+ * program that line names. Returns that program (malloc'ed), or NULL if the file has no such line. */
+static char *shebang_program(const char *file) {
+    char line[256], *name, *end, *found;
+    DWORD n = 0;
+    wchar_t *w = widen(file);
+    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    if (!ReadFile(h, line, sizeof line - 1, &n, NULL)) n = 0;
+    CloseHandle(h);
+    line[n] = '\0';
+    if (line[0] != '#' || line[1] != '!') return NULL;
+    line[strcspn(line, "\r\n")] = '\0';
+    for (name = line + 2;;) {                   /* the first word, or the first after "env" that is not an option */
+        name += strspn(name, " \t");
+        end = name + strcspn(name, " \t");
+        char *base = name;
+        for (char *c = name; c < end; c++) if (*c == '/' || *c == '\\') base = c + 1;
+        bool last = *end == '\0';
+        *end = '\0';
+        if (*base == '\0') return NULL;
+        if ((strcmp(base, "env") == 0 || base[0] == '-') && !last) { name = end + 1; continue; }
+        name = base;
+        break;
+    }
+    found = find_program(name);
+    if (!found && strcmp(name, "python3") == 0) found = find_program("python");
+    return found;
+}
+
+static char spawn_error[600];
+
+static const char *spawn_start(char **argv, const char *dir, Proc *p) {
+    const char *error = NULL;
+    char *program = find_program(argv[0]), *target = NULL, *node = NULL, *interpreter = NULL;
+    Buf line = {0};
+    HANDLE out = NO_FILE, err = NO_FILE, in = INVALID_HANDLE_VALUE, child_out = NULL, child_err = NULL, job = NULL;
+    wchar_t *wline = NULL, *wdir = NULL, *wapp = NULL;
+    wchar_t cmd_exe[MAX_PATH + 16];
+    bool started = false;
+    PROCESS_INFORMATION pi;
+    STARTUPINFOW si;
+    SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
+
+    if (!program) {
+        snprintf(spawn_error, sizeof spawn_error, "cannot run: %.400s (program not found)", argv[0]);
+        return spawn_error;
+    }
+
+    /* the command line */
+    bool batch = ends_with_i(program, ".cmd") || ends_with_i(program, ".bat");
+    if (batch && (target = shim_target(program)) != NULL) {
+        batch = false;
+        if (ends_with_i(target, ".exe")) {
+            win_quote(&line, target);
+        } else {                                /* a script: run it with the node.exe next to the shim, or the one on PATH */
+            Buf beside = {0};
+            const char *slash = program, *c;
+            for (c = program; *c; c++) if (*c == '/' || *c == '\\') slash = c + 1;
+            buf_add(&beside, program, (int)(slash - program));
+            buf_str(&beside, "node.exe");
+            if (file_exists(beside.p)) node = beside.p;
+            else { free(beside.p); node = find_program("node"); }
+            if (!node) {
+                snprintf(spawn_error, sizeof spawn_error, "cannot run: %.400s (node was not found)", argv[0]);
+                error = spawn_error;
+                goto done;
+            }
+            win_quote(&line, node);
+            buf_add(&line, " ", 1);
+            win_quote(&line, target);
+        }
+        for (int i = 1; argv[i]; i++) { buf_add(&line, " ", 1); win_quote(&line, argv[i]); }
+    } else if (batch) {                         /* any other batch file has to go through cmd.exe */
+        UINT n = GetSystemDirectoryW(cmd_exe, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH) { error = "cannot find cmd.exe"; goto done; }
+        wcscat(cmd_exe, L"\\cmd.exe");
+        wapp = cmd_exe;
+        buf_str(&line, "cmd.exe /d /e:ON /v:OFF /c \"");
+        bool ok = bat_quote(&line, program);
+        for (int i = 1; ok && argv[i]; i++) { buf_add(&line, " ", 1); ok = bat_quote(&line, argv[i]); }
+        buf_add(&line, "\"", 1);
+        if (!ok) {
+            snprintf(spawn_error, sizeof spawn_error,
+                     "cannot run: %.300s is a batch file, and text with line breaks cannot be passed to a batch file; "
+                     "set the agent's cmd option to the program itself (an .exe)", argv[0]);
+            error = spawn_error;
+            goto done;
+        }
+    } else {
+        if (!ends_with_i(program, ".exe") && !ends_with_i(program, ".com") && (interpreter = shebang_program(program)) != NULL) {
+            if (ends_with_i(interpreter, ".cmd") || ends_with_i(interpreter, ".bat")) {
+                snprintf(spawn_error, sizeof spawn_error, "cannot run: %.200s (its first line names %.200s, which is a batch file)", argv[0], interpreter);
+                error = spawn_error;
+                goto done;
+            }
+            win_quote(&line, interpreter);
+            buf_add(&line, " ", 1);
+        }
+        win_quote(&line, program);
+        for (int i = 1; argv[i]; i++) { buf_add(&line, " ", 1); win_quote(&line, argv[i]); }
+    }
+    if (line.len > 32000) {
+        snprintf(spawn_error, sizeof spawn_error, "cannot run: %.400s (the command line is longer than Windows allows, 32,767 characters)", argv[0]);
+        error = spawn_error;
+        goto done;
+    }
+
+    /* files for its output, and nothing as its input */
+    out = temp_fd();
+    err = temp_fd();
+    if (out == NO_FILE || err == NO_FILE) { error = "cannot create a temporary file"; goto done; }
+    child_out = inheritable(out);
+    child_err = inheritable(err);
+    in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, NULL);
+    if (!child_out || !child_err || in == INVALID_HANDLE_VALUE) { error = "cannot create a temporary file"; goto done; }
+
+    wline = widen(line.p);
+    if (dir) wdir = widen(dir);
+    memset(&si, 0, sizeof si);
+    memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in;
+    si.hStdOutput = child_out;
+    si.hStdError = child_err;
+    fflush(stdout);
+    fflush(stderr);
+    /* started suspended so that it can be put into a job before it starts anything itself */
+    if (!CreateProcessW(wapp, wline, NULL, NULL, TRUE, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, NULL, wdir, &si, &pi)) {
+        DWORD code = GetLastError();
+        if (dir && code == ERROR_DIRECTORY) snprintf(spawn_error, sizeof spawn_error, "cannot change to the working directory: %.400s", dir);
+        else if (code == ERROR_BAD_EXE_FORMAT)
+            snprintf(spawn_error, sizeof spawn_error, "cannot run: %.300s is not a Windows program; for a script, set the cmd option "
+                     "to the program that runs it and put the script in the args option", argv[0]);
+        else snprintf(spawn_error, sizeof spawn_error, "cannot run: %.400s (Windows error %lu)", argv[0], (unsigned long)code);
+        error = spawn_error;
+        goto done;
+    }
+    started = true;
+    job = CreateJobObjectW(NULL, NULL);
+    if (job && !AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = NULL; }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    p->pid.h = pi.hProcess;
+    p->pid.job = job;
+    p->outfd = out;
+    p->errfd = err;
+
+done:
+    if (!started) {
+        if (out != NO_FILE) CloseHandle(out);
+        if (err != NO_FILE) CloseHandle(err);
+    }
+    if (child_out) CloseHandle(child_out);
+    if (child_err) CloseHandle(child_err);
+    if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
+    free(wline);
+    free(wdir);
+    free(line.p);
+    free(program);
+    free(target);
+    free(node);
+    free(interpreter);
+    return error;
+}
+
+/* the exit code of a process that has ended; closes its handles */
+static int proc_finish(ProcId pid) {
+    DWORD code = 1;
+    GetExitCodeProcess(pid.h, &code);
+    CloseHandle(pid.h);
+    if (pid.job) CloseHandle(pid.job);
+    return (int)code;
+}
+
+static int proc_wait(ProcId pid) {
+    WaitForSingleObject(pid.h, INFINITE);
+    return proc_finish(pid);
+}
+
+static int proc_wait_any(const ProcId *pids, int n, int *code) {
+    HANDLE handles[MAXIMUM_WAIT_OBJECTS];
+    if (n <= 0 || n > MAXIMUM_WAIT_OBJECTS) return -1;
+    for (int i = 0; i < n; i++) handles[i] = pids[i].h;
+    DWORD r = WaitForMultipleObjects((DWORD)n, handles, FALSE, INFINITE);
+    if (r >= WAIT_OBJECT_0 + (DWORD)n) return -1;
+    *code = proc_finish(pids[r - WAIT_OBJECT_0]);
+    return (int)(r - WAIT_OBJECT_0);
+}
+
+/* ends it together with every program it started */
+static int proc_stop(ProcId pid) {
+    if (WaitForSingleObject(pid.h, 0) != WAIT_OBJECT_0) {
+        if (!pid.job || !TerminateJobObject(pid.job, 1)) TerminateProcess(pid.h, 1);
+        WaitForSingleObject(pid.h, 5000);
+    }
+    return proc_finish(pid);
+}
+
+/* Called once when the interpreter starts. The console is switched to UTF-8, which is what Myna prints
+ * (the code page it had is put back on exit). Script arguments arrive in the system code page and are
+ * converted to UTF-8, the encoding of every Myna string. The script path itself is left alone: the C
+ * library opens files by their code-page name. */
+static UINT console_cp;
+static void console_restore(void) { if (console_cp) SetConsoleOutputCP(console_cp); }
+
+static void platform_start(int argc, char **argv) {
+    console_cp = GetConsoleOutputCP();
+    SetConsoleOutputCP(CP_UTF8);
+    atexit(console_restore);
+    for (int i = 0; i < argc; i++) {
+        int n = MultiByteToWideChar(CP_ACP, 0, argv[i], -1, NULL, 0);
+        if (n <= 0) continue;
+        wchar_t *w = xrealloc(NULL, (size_t)n * sizeof(wchar_t));
+        if (MultiByteToWideChar(CP_ACP, 0, argv[i], -1, w, n)) argv[i] = narrow(w);
+        free(w);
+    }
+}
+
+static void spawn_collect(Proc *p, Buf *out, Buf *errb) {
+    SetFilePointer(p->outfd, 0, NULL, FILE_BEGIN);
+    read_all(p->outfd, out);
+    CloseHandle(p->outfd);
+    SetFilePointer(p->errfd, 0, NULL, FILE_BEGIN);
+    read_all(p->errfd, errb);
+    CloseHandle(p->errfd);
+    p->outfd = p->errfd = NO_FILE;
+}
+
+#endif
 
 /* Checks the result of a typed call. v is {"value": result} or the result itself */
 /* If a map key equal to a reserved word exists anywhere inside the value, returns that key */
@@ -3824,8 +4323,8 @@ static bool agent_typed_inner(Value v, Value spec, Value *out) {
 static void agent_args(const Agent *ag, Args *args, char **exe_abs) {
     const char *exe = ag->cmd ? ag->cmd : ag->kind->cmd;
     /* relative paths (./x, dir/x) are made absolute before changing the working folder */
-    if (strchr(exe, '/') && exe[0] != '/') {
-        *exe_abs = realpath(exe, NULL);
+    if (path_is_relative(exe)) {
+        *exe_abs = path_absolute(exe);
         if (*exe_abs) exe = *exe_abs;
     }
     args_add(args, exe);
@@ -4049,9 +4548,7 @@ static bool n_agent(int argc, Value *a, Value *out) {
     char *exe = NULL;
     bool ok = ask_begin(argc, a, "ask", &p, &exe);
     if (ok) {
-        int st = 0;
-        while (waitpid(p.pid, &st, 0) < 0 && errno == EINTR) {}
-        ok = agent_finish(ag, exe, &p, exit_code(st), a[1], ask_text_mode(a[1]), out);
+        ok = agent_finish(ag, exe, &p, proc_wait(p.pid), a[1], ask_text_mode(a[1]), out);
         if (ok) ask_log_answer(ag, "answer", *out);
     }
     if (!ok) ask_error_prefix(ag);
@@ -4073,8 +4570,8 @@ static int tasks_alive;                         /* Task objects not yet freed. W
 static bool tasks_dirty;                        /* a pending value in a variable or collection was replaced by its result */
 static int task_serial;
 
-static void task_exited(Task *t, int st) {
-    t->status = exit_code(st);
+static void task_exited(Task *t, int code) {
+    t->status = code;
     t->state = TASK_EXITED;
     for (int i = 0; i < nrunning; i++)
         if (running[i] == t) { running[i] = running[--nrunning]; break; }
@@ -4082,30 +4579,26 @@ static void task_exited(Task *t, int st) {
 
 /* Blocks until one of the running agents exits. Returns false if there is nothing to wait for */
 static bool task_reap_any(void) {
-    for (;;) {
-        int st = 0;
-        pid_t pid = waitpid(-1, &st, 0);
-        if (pid < 0) { if (errno == EINTR) continue; return false; }
-        for (int i = 0; i < nrunning; i++)
-            if (running[i]->pid == pid) { task_exited(running[i], st); return true; }
-    }
+    ProcId pids[TASKS_MAX];
+    int code = 0;
+    for (int i = 0; i < nrunning; i++) pids[i] = running[i]->pid;
+    int which = proc_wait_any(pids, nrunning, &code);
+    if (which < 0) return false;
+    task_exited(running[which], code);
+    return true;
 }
 
 /* Waits for an async ask and makes its result available. On failure leaves the message via nerr() */
 static bool task_wait(Task *t) {
     if (t->state == TASK_DONE) return true;
     if (t->state == TASK_FAILED) return nerr("%s", t->err);
-    if (t->state == TASK_RUNNING) {
-        int st = 0;
-        while (waitpid(t->pid, &st, 0) < 0 && errno == EINTR) {}
-        task_exited(t, st);
-    }
+    if (t->state == TASK_RUNNING) task_exited(t, proc_wait(t->pid));
     const Agent *ag = &agents[t->agent];
     Proc p = {t->pid, t->outfd, t->errfd};
     Value out = NIL_V;
     tmp_push(TASK_V(t));                        /* keep the task alive while its result is being built */
     bool ok = agent_finish(ag, t->exe, &p, t->status, t->spec, t->text_mode, &out);
-    t->outfd = t->errfd = -1;
+    t->outfd = t->errfd = NO_FILE;
     if (ok) {
         char tag[32];
         t->result = out;
@@ -4123,20 +4616,10 @@ static bool task_wait(Task *t) {
 
 /* Stops the agent of a task nobody will wait for: asks it to end, and forces it after two seconds */
 static void task_stop(Task *t) {
-    if (t->state == TASK_RUNNING) {
-        int st = 0;
-        pid_t r = 0;
-        kill(t->pid, SIGTERM);
-        for (int i = 0; i < 100 && (r = waitpid(t->pid, &st, WNOHANG)) == 0; i++) usleep(20000);
-        if (r == 0) {
-            kill(t->pid, SIGKILL);
-            while (waitpid(t->pid, &st, 0) < 0 && errno == EINTR) {}
-        }
-        task_exited(t, st);
-    }
-    if (t->outfd >= 0) close(t->outfd);
-    if (t->errfd >= 0) close(t->errfd);
-    t->outfd = t->errfd = -1;
+    if (t->state == TASK_RUNNING) task_exited(t, proc_stop(t->pid));
+    if (t->outfd != NO_FILE) fd_close(t->outfd);
+    if (t->errfd != NO_FILE) fd_close(t->errfd);
+    t->outfd = t->errfd = NO_FILE;
 }
 
 /* Called by the GC when a Task is freed */
@@ -4249,7 +4732,7 @@ static bool force_deep(Value *v) {
  * ip points just past the opcode. Returns 0 on error, 1 to run the instruction, 2 to skip it. */
 static int force_operands(uint8_t op, const uint8_t *ip, Value *sp, Value *slots) {
 #define F(v)  do { if (!force(v)) return 0; } while (0)
-#define FD(v) do { if (!force_deep(v)) return 0; } while (0)
+#define FileH(v) do { if (!force_deep(v)) return 0; } while (0)
     switch (op) {
     case OP_GET_LOCAL: case OP_GET_GLOBAL: {    /* a variable whose ask has finished becomes the plain result */
         Value *v = op == OP_GET_LOCAL ? &slots[ip[0]] : &gvals[(ip[0] << 8) | ip[1]];
@@ -4257,7 +4740,7 @@ static int force_operands(uint8_t op, const uint8_t *ip, Value *sp, Value *slots
         break;
     }
     case OP_ADD: case OP_EQ: case OP_NE: case OP_IN:
-        FD(sp - 2); FD(sp - 1);
+        FileH(sp - 2); FileH(sp - 1);
         break;
     case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
     case OP_LT: case OP_LE: case OP_GT: case OP_GE:
@@ -4292,7 +4775,7 @@ static int force_operands(uint8_t op, const uint8_t *ip, Value *sp, Value *slots
         F(callee);
         if (callee->t == V_NATIVE)
             for (int i = 1; i <= argc; i++) {
-                if (callee->as.nat == n_len) F(callee + i); else FD(callee + i);
+                if (callee->as.nat == n_len) F(callee + i); else FileH(callee + i);
             }
         break;
     }
@@ -4301,16 +4784,16 @@ static int force_operands(uint8_t op, const uint8_t *ip, Value *sp, Value *slots
         NativeFn f = sp[-1].as.nat;
         Value *target = sp - 2 - argc;
         if (f == n_push || f == n_shift || f == n_pop) F(target);   /* elements move in and out without waiting */
-        else for (int i = 0; i <= argc; i++) FD(target + i);
+        else for (int i = 0; i <= argc; i++) FileH(target + i);
         break;
     }
     case OP_PRINT:
-        for (int i = ip[0]; i > 0; i--) FD(sp - i);
+        for (int i = ip[0]; i > 0; i--) FileH(sp - i);
         break;
     case OP_CHECK: case OP_CHECK_LOCAL: {       /* a pending value passes the annotation; its own -> type is checked on arrival */
         Value *v = op == OP_CHECK ? sp - 1 : &slots[ip[0]];
         if (v->t == V_TASK && v->as.task->state != TASK_DONE) return 2;
-        FD(v);
+        FileH(v);
         break;
     }
     default:
@@ -4318,7 +4801,7 @@ static int force_operands(uint8_t op, const uint8_t *ip, Value *sp, Value *slots
     }
     return 1;
 #undef F
-#undef FD
+#undef FileH
 }
 
 static void define_native(const char *name, NativeFn f) {
@@ -4362,7 +4845,9 @@ int main(int argc, char **argv) {
     }
     if (show_version) { printf("Myna " MYNA_VERSION "\n"); return 0; }
     if (!path) { fprintf(stderr, "usage: myna [--version] [-d] [--gc-stress] [--manual-gc] [--log logfile] file.myn [args...]\n"); return 64; }
-    log_script = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    platform_start(script_argc, script_argv);
+    log_script = path;                              /* the file name without its folder */
+    for (const char *c = path; *c; c++) if (*c == '/' || *c == '\\') log_script = c + 1;
     if (!log_path) {                                /* default log file: the script name with .myn replaced by .log */
         size_t n = strlen(path);
         if (n > 4 && strcmp(path + n - 4, ".myn") == 0) n -= 4;
