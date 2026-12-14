@@ -3,7 +3,7 @@
 **Myna is an interpreted language with AI-agent calls built into the language itself.**
 You declare the agents you want to use with `agent` at the top of the file, then call them from ordinary code with `ask` and a prompt block (`/* */`). The result comes straight back as a value of the type you specified (number, string, list, or map), ready to use.
 
-It is a bytecode interpreter in a single C file (`myna.c`, about 3,000 lines) and builds with nothing but a C compiler, with no external libraries. Ordinary code runs 1.5 to 2 times faster than Python.
+It is a bytecode interpreter in a single C file (`myna.c`, about 4,400 lines) and builds with nothing but a C compiler, with no external libraries. Ordinary code runs 1.5 to 2 times faster than Python.
 
 ```myna
 agent claude                              # the first agent declared is the default
@@ -38,7 +38,7 @@ cc -O2 -o myna myna.c -lm
 - [Grammar reference](docs/grammar.md): every rule, built-in function, and agent option
 - [Website](https://sogwon.github.io/myna/): the same documents in 30 languages
 - [`examples/`](examples): sample programs. `sample.myn`, `agent_test.myn`, and `async_test.myn` run with the mock agents in `test/`, with nothing to install
-- [`editors/vscode`](editors/vscode): syntax highlighting for VS Code
+- [`skills/myna`](skills/myna): a Claude Code skill that teaches Claude to write and run Myna and to set up VS Code and the `.myn` file type. Install it with `cp -r skills/myna ~/.claude/skills/`
 
 ## Implementation
 

@@ -9,10 +9,11 @@ Syntax highlighting and editor settings for `.myn` files.
 
 ## Install
 
-Copy or link this folder into the VS Code extensions folder, then restart VS Code.
+Run the install script, then restart VS Code.
 
 ```sh
-ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/sogwon.myna-1.0.0
+sh skills/myna/scripts/install-vscode.sh                                              # macOS, Linux
+powershell -ExecutionPolicy Bypass -File skills\myna\scripts\install-vscode.ps1       # Windows
 ```
 
-On Windows the folder is `%USERPROFILE%\.vscode\extensions`.
+It copies this folder into the VS Code extensions folder (`~/.vscode/extensions`).
