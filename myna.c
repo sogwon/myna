@@ -1,5 +1,5 @@
 /*
- * Myna 1.0 — a small, fast bytecode-interpreted language (C implementation)
+ * Myna 1.1 — a small, fast bytecode-interpreted language (C implementation)
  * Copyright (c) 2026 Sogwon Choé. MIT License (see the LICENSE file)
  *
  * Build:  cc -O2 -o myna myna.c -lm
@@ -4822,7 +4822,7 @@ static char *read_file(const char *path) {
     return buf;
 }
 
-#define MYNA_VERSION "1.0"
+#define MYNA_VERSION "1.1"
 
 int main(int argc, char **argv) {
     bool dump = false, show_version = false;

@@ -57,7 +57,7 @@ cc -O2 -o myna myna.c -lm            # Windows: gcc -O2 -o myna.exe myna.c
 
 ## Status
 
-This is release version 1.0.
+This is release version 1.1.
 
 ## License
 
