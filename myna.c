@@ -4539,7 +4539,7 @@ static void ask_log_answer(const Agent *ag, const char *tag, Value v) {
 static void ask_error_prefix(const Agent *ag) {
     char msg[sizeof nerr_msg];
     snprintf(msg, sizeof msg, "%s", nerr_msg);
-    snprintf(nerr_msg, sizeof nerr_msg, "ask(%s): %s", ag->name, msg);
+    snprintf(nerr_msg, sizeof nerr_msg, "ask(%.100s): %.900s", ag->name, msg);
 }
 
 static bool n_agent(int argc, Value *a, Value *out) {
