@@ -1,5 +1,8 @@
 name: build
 
+# Every push: build and check on Linux, macOS, and Windows.
+# A tag that starts with "v" (v1.1, ...) also publishes the built programs on the release of that tag.
+
 on:
   push:
   pull_request:
@@ -12,28 +15,57 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - { os: ubuntu-latest,    name: linux-x64,   flags: "-static" }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, flags: "-static" }
+          - { os: macos-latest,     name: macos,       flags: "-arch arm64 -arch x86_64" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build
-        run: cc -O2 -Wall -Wextra -Werror -o myna myna.c -lm
+        run: cc -O2 -Wall -Wextra -Werror ${{ matrix.flags }} -o myna myna.c -lm
       - name: Check
         run: sh test/check.sh ./myna
       - name: Build without computed goto
         run: cc -O2 -Wall -Wextra -Werror -DMYNA_SWITCH_DISPATCH -o myna-switch myna.c -lm
       - name: Check without computed goto
         run: sh test/check.sh ./myna-switch
+      - name: Check the VS Code install script
+        run: |
+          sh skills/myna/scripts/install-vscode.sh "$RUNNER_TEMP/ext"
+          sh skills/myna/scripts/install-vscode.sh "$RUNNER_TEMP/ext"
+          test -f "$RUNNER_TEMP"/ext/sogwon.myna-*/package.json
+          test "$(ls "$RUNNER_TEMP/ext" | wc -l)" -eq 1
+      - name: Check the file type script (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          command -v xdg-mime update-mime-database >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xdg-utils shared-mime-info; }
+          mkdir -p "$HOME/.local/share/applications"
+          printf '[Desktop Entry]\nType=Application\nName=Test editor\nExec=true %%f\nMimeType=text/plain;\n' > "$HOME/.local/share/applications/myna-test.desktop"
+          sh skills/myna/scripts/open-myn-with.sh myna-test.desktop
+          ! sh skills/myna/scripts/open-myn-with.sh no-such-app.desktop
+      - name: Check the file type script (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          swift skills/myna/scripts/open-myn-with.swift /System/Applications/TextEdit.app
+          ! swift skills/myna/scripts/open-myn-with.swift /Applications/NoSuchApp.app
+      - name: Package
+        run: tar -czf myna-${{ matrix.name }}.tar.gz myna LICENSE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: myna-${{ matrix.name }}
+          path: myna-${{ matrix.name }}.tar.gz
+          if-no-files-found: error
 
   windows:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build with GCC (MinGW)
         shell: bash
-        run: gcc -O2 -Wall -Wextra -Werror -o myna.exe myna.c
+        run: gcc -O2 -Wall -Wextra -Werror -static -o myna.exe myna.c
       - name: Check
         shell: bash
         run: sh test/check.sh ./myna.exe
@@ -45,3 +77,60 @@ jobs:
       - name: Check the MSVC build
         shell: bash
         run: sh test/check.sh ./myna-msvc.exe
+      - name: Check the VS Code install script
+        shell: powershell
+        run: |
+          $ext = Join-Path $env:RUNNER_TEMP "ext"
+          powershell -ExecutionPolicy Bypass -File skills\myna\scripts\install-vscode.ps1 $ext
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -ExecutionPolicy Bypass -File skills\myna\scripts\install-vscode.ps1 $ext
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $found = @(Get-ChildItem $ext -Filter "sogwon.myna-*")
+          if ($found.Count -ne 1) { Write-Output "expected one copy, found $($found.Count)"; exit 1 }
+          if (-not (Test-Path (Join-Path $found[0].FullName "package.json"))) { Write-Output "package.json is missing"; exit 1 }
+          if (-not (Test-Path (Join-Path $found[0].FullName "syntaxes\myna.tmLanguage.json"))) { Write-Output "the grammar is missing"; exit 1 }
+      - name: Check the file type script
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File skills\myna\scripts\open-myn-with.ps1 "$env:WINDIR\notepad.exe"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $type = (Get-ItemProperty "HKCU:\Software\Classes\.myn")."(default)"
+          $command = (Get-ItemProperty "HKCU:\Software\Classes\Myna.Script\shell\open\command")."(default)"
+          Write-Output "type: $type"
+          Write-Output "command: $command"
+          if ($type -ne "Myna.Script") { exit 1 }
+          if ($command -notlike '*notepad.exe" "%1"') { exit 1 }
+          cmd /c "assoc .myn"
+          powershell -ExecutionPolicy Bypass -File skills\myna\scripts\open-myn-with.ps1 "C:\no\such\app.exe"
+          if ($LASTEXITCODE -eq 0) { Write-Output "a missing app must be an error"; exit 1 }
+          exit 0
+      - name: Package
+        shell: bash
+        run: 7z a myna-windows-x64.zip myna.exe LICENSE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: myna-windows-x64
+          path: myna-windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [posix, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the programs on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Myna ${TAG#v}" --generate-notes
+          gh release upload "$TAG" dist/* --clobber

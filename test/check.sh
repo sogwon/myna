@@ -26,14 +26,12 @@ run "agents"        "failed: 0"      test/args_test.myn
 run "mock claude"   "report card"    examples/sample.myn term1
 run "async"         "done"           examples/async_test.myn
 run "async, gc"     "done"           --gc-stress examples/async_test.myn
+run "agent kinds"   ""               examples/agent_test.myn
 
 case $(uname -s) in
   MINGW*|MSYS*|CYGWIN*)
     run "batch file"  "failed: 0"    test/args_test.myn batch
     run "npm shim"    "failed: 0"    test/args_test.myn shim
-    ;;
-  *)
-    run "agent kinds" ""             examples/agent_test.myn      # uses /tmp
     ;;
 esac
 

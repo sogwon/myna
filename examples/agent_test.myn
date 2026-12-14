@@ -3,9 +3,9 @@
 agent mock = claude {cmd: "test/mock_claude.py"}
 agent opts = claude {cmd: "test/mock_claude.py", model: "sonnet", system: "Answer briefly",
                     tools: ["Read", "Grep"], permission: "dontAsk", bare: true, args: ["--verbose"]}
-agent in_tmp = claude {cmd: "test/mock_claude.py", dir: "/tmp"}
+agent in_tmp = claude {cmd: "test/mock_claude.py", dir: "test"}
 agent coder = codex {cmd: "test/mock_cli.py", model: "model-a"}
-agent gem = gemini {cmd: "test/mock_cli.py", system: "[System] Answer briefly", dir: "/tmp"}
+agent gem = gemini {cmd: "test/mock_cli.py", system: "[System] Answer briefly", dir: "test"}
 agent mine = cli {cmd: "test/mock_cli.py", args: ["--quiet", "-x"]}
 
 # using the default agent (the first one declared, 'mock'): ask() with no name
