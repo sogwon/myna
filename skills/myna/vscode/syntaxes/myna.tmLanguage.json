@@ -8,6 +8,7 @@
     { "include": "#string" },
     { "include": "#agent-declaration" },
     { "include": "#function-declaration" },
+    { "include": "#ask-call" },
     { "include": "#keywords" },
     { "include": "#constants" },
     { "include": "#types" },
@@ -15,6 +16,7 @@
     { "include": "#method-call" },
     { "include": "#builtins" },
     { "include": "#function-call" },
+    { "include": "#variables" },
     { "include": "#operators" }
   ],
   "repository": {
@@ -23,8 +25,8 @@
       "match": "#.*$"
     },
     "prompt": {
-      "comment": "A prompt block: the text sent to an agent, not a comment",
-      "name": "string.unquoted.prompt.myna",
+      "comment": "A prompt block: the text sent to an agent, not a comment. The second scope gives it a color of its own in themes that have one for raw text; elsewhere it keeps the string color",
+      "name": "string.unquoted.prompt.myna markup.inline.raw.myna",
       "begin": "/\\*",
       "end": "\\*/",
       "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.myna" } },
@@ -46,12 +48,13 @@
       ]
     },
     "interpolation": {
-      "name": "meta.interpolation.myna",
+      "comment": "meta.embedded switches the inside back from string color to code colors",
+      "name": "meta.template.expression.myna",
       "begin": "\\$\\{",
       "end": "\\}",
-      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.myna" } },
-      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.myna" } },
-      "contentName": "source.myna.embedded",
+      "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.myna punctuation.section.embedded.begin.myna" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.myna punctuation.section.embedded.end.myna" } },
+      "contentName": "meta.embedded.line.myna",
       "patterns": [
         { "include": "#braces" },
         { "include": "$self" }
@@ -75,10 +78,63 @@
       }
     },
     "function-declaration": {
-      "match": "\\b(fn)\\s+([A-Za-z_\\x{0080}-\\x{10FFFF}][A-Za-z0-9_\\x{0080}-\\x{10FFFF}]*)",
-      "captures": {
+      "name": "meta.function.myna",
+      "begin": "\\b(fn)\\s+([A-Za-z_\\x{0080}-\\x{10FFFF}][A-Za-z0-9_\\x{0080}-\\x{10FFFF}]*)\\s*(\\()",
+      "end": "\\)",
+      "beginCaptures": {
         "1": { "name": "keyword.declaration.function.myna" },
-        "2": { "name": "entity.name.function.myna" }
+        "2": { "name": "entity.name.function.myna" },
+        "3": { "name": "punctuation.definition.parameters.begin.myna" }
+      },
+      "endCaptures": { "0": { "name": "punctuation.definition.parameters.end.myna" } },
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#type-group" },
+        { "include": "#string" },
+        { "include": "#type-names" },
+        { "name": "variable.parameter.myna", "match": "[A-Za-z_\\x{0080}-\\x{10FFFF}][A-Za-z0-9_\\x{0080}-\\x{10FFFF}]*" },
+        { "include": "#operators" }
+      ]
+    },
+    "type-group": {
+      "comment": "A list or map type inside a parameter list, so that its key names are not taken for parameters",
+      "patterns": [
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            { "include": "#type-inner" }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "patterns": [
+            { "include": "#type-inner" }
+          ]
+        }
+      ]
+    },
+    "type-inner": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#type-group" },
+        { "include": "#string" },
+        { "include": "#type-names" },
+        { "name": "variable.other.property.myna", "match": "[A-Za-z_\\x{0080}-\\x{10FFFF}][A-Za-z0-9_\\x{0080}-\\x{10FFFF}]*" },
+        { "include": "#operators" }
+      ]
+    },
+    "type-names": {
+      "name": "support.type.myna",
+      "match": "\\b(int|number|string|bool|any|list|map|fn)\\b"
+    },
+    "ask-call": {
+      "comment": "The agent named in ask(name)",
+      "match": "\\b(ask)(\\s*\\(\\s*)([A-Za-z_\\x{0080}-\\x{10FFFF}][A-Za-z0-9_\\x{0080}-\\x{10FFFF}]*)(?=\\s*\\))",
+      "captures": {
+        "1": { "name": "keyword.other.ask.myna" },
+        "3": { "name": "entity.name.type.agent.myna" }
       }
     },
     "keywords": {
@@ -86,7 +142,7 @@
         { "name": "keyword.control.myna", "match": "\\b(if|else|while|for|in|break|continue|return)\\b" },
         { "name": "keyword.declaration.myna", "match": "\\b(agent|let|fn|free)\\b" },
         { "name": "keyword.other.ask.myna", "match": "\\b(ask|async)\\b" },
-        { "name": "keyword.operator.logical.myna", "match": "\\b(and|or|not)\\b" },
+        { "name": "keyword.operator.logical.myna keyword.operator.wordlike.myna", "match": "\\b(and|or|not)\\b" },
         { "name": "support.function.builtin.myna", "match": "\\bprint\\b" }
       ]
     },
@@ -117,9 +173,13 @@
       "name": "entity.name.function.call.myna",
       "match": "[A-Za-z_\\x{0080}-\\x{10FFFF}][A-Za-z0-9_\\x{0080}-\\x{10FFFF}]*(?=\\()"
     },
+    "variables": {
+      "name": "variable.other.readwrite.myna",
+      "match": "[A-Za-z_\\x{0080}-\\x{10FFFF}][A-Za-z0-9_\\x{0080}-\\x{10FFFF}]*"
+    },
     "operators": {
       "patterns": [
-        { "name": "keyword.operator.arrow.myna", "match": "->" },
+        { "name": "keyword.operator.arrow.myna storage.type.function.arrow.myna", "match": "->" },
         { "name": "keyword.operator.range.myna", "match": "\\.\\." },
         { "name": "keyword.operator.comparison.myna", "match": "==|!=|<=|>=|<|>" },
         { "name": "keyword.operator.assignment.myna", "match": "\\+=|-=|\\*=|/=|=" },
