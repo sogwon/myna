@@ -2,14 +2,15 @@
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "Myna",
   "scopeName": "source.myna",
-  "comment": "Only what has a color of its own has a scope: reserved words, strings and their escapes, comments, prompts, and ${ }. Names, numbers, operators and brackets share one color, given to source.myna. The colors themselves are set in package.json",
+  "comment": "Only what has a color of its own has a scope: reserved words, built-in functions, strings and their escapes, comments, prompts, and ${ }. Names, numbers, operators and brackets share one color, given to source.myna. The colors themselves are set in package.json",
   "patterns": [
     { "include": "#comment" },
     { "include": "#prompt" },
     { "include": "#string" },
     { "include": "#keywords" },
     { "include": "#constants" },
-    { "include": "#types" }
+    { "include": "#types" },
+    { "include": "#builtins" }
   ],
   "repository": {
     "comment": {
@@ -71,6 +72,10 @@
     "constants": {
       "name": "constant.language.myna",
       "match": "\\b(true|false|nil)\\b"
+    },
+    "builtins": {
+      "name": "support.function.builtin.myna",
+      "match": "\\b(len|type|split|args|input|log|sleep|await|to_json|from_json|gc|clock|sqrt|floor)(?=\\s*\\()"
     },
     "types": {
       "name": "support.type.myna",
