@@ -21,7 +21,8 @@
       {
         "language": "myna",
         "scopeName": "source.myna",
-        "path": "./syntaxes/myna.tmLanguage.json"
+        "path": "./syntaxes/myna.tmLanguage.json",
+        "tokenTypes": { "meta.prompt.myna": "string" }
       }
     ],
     "configurationDefaults": {
@@ -29,6 +30,46 @@
         "editor.tabSize": 2,
         "editor.insertSpaces": true,
         "editor.detectIndentation": false
+      },
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          {
+            "name": "Myna: reserved words and the ${ } marks",
+            "scope": [
+              "keyword.control.myna",
+              "keyword.declaration.myna",
+              "keyword.other.call.myna",
+              "keyword.operator.wordlike.myna",
+              "constant.language.myna",
+              "support.type.myna",
+              "punctuation.section.embedded.begin.myna",
+              "punctuation.section.embedded.end.myna"
+            ],
+            "settings": { "foreground": "#F2B705" }
+          },
+          { "name": "Myna: strings", "scope": "string.quoted.double.myna", "settings": { "foreground": "#C9E0A5" } },
+          { "name": "Myna: comments", "scope": "comment.line.number-sign.myna", "settings": { "foreground": "#9C9888" } }
+        ],
+        "[*Light*]": {
+          "textMateRules": [
+            {
+              "name": "Myna: reserved words and the ${ } marks",
+              "scope": [
+                "keyword.control.myna",
+                "keyword.declaration.myna",
+                "keyword.other.call.myna",
+                "keyword.operator.wordlike.myna",
+                "constant.language.myna",
+                "support.type.myna",
+                "punctuation.section.embedded.begin.myna",
+                "punctuation.section.embedded.end.myna"
+              ],
+              "settings": { "foreground": "#C2570A" }
+            },
+            { "name": "Myna: strings", "scope": "string.quoted.double.myna", "settings": { "foreground": "#567722" } },
+            { "name": "Myna: comments", "scope": "comment.line.number-sign.myna", "settings": { "foreground": "#797667" } }
+          ]
+        }
       }
     }
   }

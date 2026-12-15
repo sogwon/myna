@@ -2,9 +2,9 @@
 
 Syntax highlighting and editor settings for `.myn` files.
 
-- Highlights keywords, types, strings, numbers, `#` comments, built-in functions and methods, variables, function parameters, and the agent named in `ask(name)`
-- Shows a prompt block (`/* */`) as text, not as a comment, in a color of its own where the theme has one for raw text
-- Marks `${` and `}` inside prompts and strings, and colors what is between them as code
+- Three colors, the same as in the code samples on the website: reserved words in orange, strings in green, `#` comments in gray. Everything else keeps the editor's text color
+- Shows a prompt block (`/* */`) as plain text, not as a comment
+- Marks `${` and `}` inside prompts and strings in orange, and shows what is between them as code
 - `#` line comments with the comment shortcut, bracket matching, auto-closing of `{ }`, `[ ]`, `( )`, `" "` and `/* */`
 - Two-space indentation for `.myn` files
 
@@ -18,3 +18,15 @@ powershell -ExecutionPolicy Bypass -File skills\myna\scripts\install-vscode.ps1 
 ```
 
 It copies this folder into the VS Code extensions folder (`~/.vscode/extensions`).
+
+## Colors
+
+The colors do not come from the color theme. The extension sets them itself, as default values of the `editor.tokenColorCustomizations` setting in `package.json`.
+
+| | Dark themes | Themes with "Light" in the name |
+|---|---|---|
+| Reserved words, `${` `}` | `#F2B705` | `#C2570A` |
+| Strings | `#C9E0A5` | `#567722` |
+| Comments | `#9C9888` | `#797667` |
+
+The dark colors are the ones the website uses. If you set `editor.tokenColorCustomizations` in your own settings, your value replaces these, and `.myn` files take their colors from the theme.
