@@ -29,12 +29,14 @@
       "[myna]": {
         "editor.tabSize": 2,
         "editor.insertSpaces": true,
-        "editor.detectIndentation": false
+        "editor.detectIndentation": false,
+        "editor.bracketPairColorization.enabled": false
       },
       "editor.tokenColorCustomizations": {
         "textMateRules": [
+          { "name": "Myna: other code (names, numbers, operators, brackets)", "scope": "source.myna", "settings": { "foreground": "#9CC7F0" } },
           {
-            "name": "Myna: reserved words and the ${ } marks",
+            "name": "Myna: reserved words, the ${ } marks and the code between them",
             "scope": [
               "keyword.control.myna",
               "keyword.declaration.myna",
@@ -43,17 +45,21 @@
               "constant.language.myna",
               "support.type.myna",
               "punctuation.section.embedded.begin.myna",
-              "punctuation.section.embedded.end.myna"
+              "punctuation.section.embedded.end.myna",
+              "meta.embedded.line.myna"
             ],
             "settings": { "foreground": "#F2B705" }
           },
           { "name": "Myna: strings", "scope": "string.quoted.double.myna", "settings": { "foreground": "#C9E0A5" } },
-          { "name": "Myna: comments", "scope": "comment.line.number-sign.myna", "settings": { "foreground": "#9C9888" } }
+          { "name": "Myna: escapes in strings", "scope": "constant.character.escape.myna", "settings": { "foreground": "#D4A5F5" } },
+          { "name": "Myna: comments", "scope": "comment.line.number-sign.myna", "settings": { "foreground": "#9C9888" } },
+          { "name": "Myna: prompt text", "scope": "meta.prompt.myna", "settings": { "foreground": "#9C9888" } }
         ],
         "[*Light*]": {
           "textMateRules": [
+            { "name": "Myna: other code (names, numbers, operators, brackets)", "scope": "source.myna", "settings": { "foreground": "#1D5C96" } },
             {
-              "name": "Myna: reserved words and the ${ } marks",
+              "name": "Myna: reserved words, the ${ } marks and the code between them",
               "scope": [
                 "keyword.control.myna",
                 "keyword.declaration.myna",
@@ -62,12 +68,15 @@
                 "constant.language.myna",
                 "support.type.myna",
                 "punctuation.section.embedded.begin.myna",
-                "punctuation.section.embedded.end.myna"
+                "punctuation.section.embedded.end.myna",
+                "meta.embedded.line.myna"
               ],
               "settings": { "foreground": "#C2570A" }
             },
             { "name": "Myna: strings", "scope": "string.quoted.double.myna", "settings": { "foreground": "#567722" } },
-            { "name": "Myna: comments", "scope": "comment.line.number-sign.myna", "settings": { "foreground": "#797667" } }
+            { "name": "Myna: escapes in strings", "scope": "constant.character.escape.myna", "settings": { "foreground": "#8B3FB8" } },
+            { "name": "Myna: comments", "scope": "comment.line.number-sign.myna", "settings": { "foreground": "#797667" } },
+            { "name": "Myna: prompt text", "scope": "meta.prompt.myna", "settings": { "foreground": "#797667" } }
           ]
         }
       }

@@ -2,15 +2,14 @@
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "Myna",
   "scopeName": "source.myna",
-  "comment": "Three colors, as in the code samples on the website: reserved words, strings, comments. Everything else keeps the editor's text color, so it has no scope. The colors themselves are set in package.json",
+  "comment": "Only what has a color of its own has a scope: reserved words, strings and their escapes, comments, prompts, and ${ }. Names, numbers, operators and brackets share one color, given to source.myna. The colors themselves are set in package.json",
   "patterns": [
     { "include": "#comment" },
     { "include": "#prompt" },
     { "include": "#string" },
     { "include": "#keywords" },
     { "include": "#constants" },
-    { "include": "#types" },
-    { "include": "#operators" }
+    { "include": "#types" }
   ],
   "repository": {
     "comment": {
@@ -18,7 +17,7 @@
       "match": "#.*$"
     },
     "prompt": {
-      "comment": "A prompt block: the text sent to an agent, not a comment. It is shown as plain text; package.json tells the editor to treat it as a string",
+      "comment": "A prompt block: the text sent to an agent, not a comment. package.json gives it its color and tells the editor to treat it as a string",
       "name": "meta.prompt.myna",
       "begin": "/\\*",
       "end": "\\*/",
@@ -36,12 +35,12 @@
       "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.myna" } },
       "endCaptures": { "0": { "name": "punctuation.definition.string.end.myna" } },
       "patterns": [
-        { "match": "\\\\." },
+        { "name": "constant.character.escape.myna", "match": "\\\\." },
         { "include": "#interpolation" }
       ]
     },
     "interpolation": {
-      "comment": "meta.embedded switches the inside back from string color to code colors",
+      "comment": "meta.embedded tells the editor that the inside is code, not string text",
       "name": "meta.template.expression.myna",
       "begin": "\\$\\{",
       "end": "\\}",
@@ -76,16 +75,6 @@
     "types": {
       "name": "support.type.myna",
       "match": "\\b(int|number|string|bool|any|list|map)\\b"
-    },
-    "operators": {
-      "patterns": [
-        { "name": "keyword.operator.arrow.myna", "match": "->" },
-        { "name": "keyword.operator.range.myna", "match": "\\.\\." },
-        { "name": "keyword.operator.comparison.myna", "match": "==|!=|<=|>=|<|>" },
-        { "name": "keyword.operator.assignment.myna", "match": "\\+=|-=|\\*=|/=|=" },
-        { "name": "keyword.operator.arithmetic.myna", "match": "[+\\-*/%]" },
-        { "name": "keyword.operator.optional.myna", "match": "\\?" }
-      ]
     }
   }
 }
