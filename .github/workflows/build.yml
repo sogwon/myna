@@ -29,6 +29,8 @@ jobs:
         run: sh test/check.sh ./myna
       - name: Check the Node.js package
         run: cd node && npm test
+      - name: Check the Python package
+        run: cd python && python3 -m unittest discover -s tests
       - name: Build without computed goto
         run: cc -O2 -Wall -Wextra -Werror -DMYNA_SWITCH_DISPATCH -o myna-switch myna.c -lm
       - name: Check without computed goto
@@ -78,6 +80,9 @@ jobs:
       - name: Check the Node.js package
         shell: bash
         run: cd node && npm test
+      - name: Check the Python package
+        shell: bash
+        run: cd python && python -m unittest discover -s tests
       - name: Build with MSVC
         shell: cmd
         run: |

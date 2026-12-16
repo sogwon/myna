@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { run, stream, MynaError } = require('..');
 
-const fixtures = path.join(__dirname, '..', 'fixtures');
+const fixtures = path.join(__dirname, '..', '..', 'test', 'embed');
 const bin = process.env.MYNA_BIN || path.join(__dirname, '..', '..', process.platform === 'win32' ? 'myna.exe' : 'myna');
 const opts = (more) => ({ bin, cwd: fixtures, ...more });
 
