@@ -44,4 +44,19 @@ else
   echo "FAILED  missing program"; sed 's/^/        /' "$tmp/out"; bad=1
 fi
 
+# input(): an empty line is "", the last line counts without a line break, and the end of input is nil
+input_case() {     # input_case <name> <printf format of the input> <expected output, lines joined with |>
+  printf "$2" | "$myna" --log "$tmp/log" test/input_test.myn > "$tmp/out" 2>&1
+  got=$(tr -d '\r' < "$tmp/out" | tr '\n' '|')
+  if [ "$got" = "$3|" ]; then
+    echo "ok      input: $1"
+  else
+    echo "FAILED  input: $1"; echo "        expected: $3|"; echo "        got:      $got"; bad=1
+  fi
+}
+input_case "empty line"      'a\n\nb\n'  '[a]|[]|[b]|lines: 3|again: nil'
+input_case "no last newline" 'a\nb'      '[a]|[b]|lines: 2|again: nil'
+input_case "empty input"     ''          'lines: 0|again: nil'
+input_case "CRLF"            'a\r\n\r\n' '[a]|[]|lines: 2|again: nil'
+
 exit $bad

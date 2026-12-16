@@ -326,10 +326,22 @@ print(ask() -> int /* any number */)
 
 ```myna
 let argv = args()                    # ./myna file.myn a 3  →  ["a", "3"]
-let name = input("Name: ")           # read one line. Always a string
+let name = input("Name: ")           # read one line as a string
 let age = int(input("Age: "))        # convert it to use it as a number
 log("received", name, age)           # write to the log file only, not to the screen
 sleep(0.5)                           # pause for 0.5 seconds
+```
+
+When the input runs out, `input()` returns `nil`. To read text piped in (`cat notes.txt | ./myna count.myn`), read until then:
+
+```myna
+let count = 0
+let line = input()
+while line != nil {                  # an empty line is "", so it does not stop the loop
+  count = count + 1
+  line = input()
+}
+print("${count} lines")
 ```
 
 Everything that appears on the screen during a run is **also written to the log file automatically.**

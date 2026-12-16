@@ -1,5 +1,5 @@
 /*
- * Myna 1.1 — a small, fast bytecode-interpreted language (C implementation)
+ * Myna 1.2 — a small, fast bytecode-interpreted language (C implementation)
  * Copyright (c) 2026 Sogwon Choé. MIT License (see the LICENSE file)
  *
  * Build:  cc -O2 -o myna myna.c -lm
@@ -3605,26 +3605,29 @@ static bool n_split(int argc, Value *a, Value *out) {
     *out = LIST_V(l);
     return true;
 }
-/* input() or input(prompt): reads one line. An empty string at end of input */
+/* input() or input(prompt): reads one line, without its line break. nil at end of input:
+ * an empty line is "", and a last line without a line break is still returned as a string */
 static bool n_input(int argc, Value *a, Value *out) {
     if (argc > 1) return nerr("input(): takes 0 or 1 argument");
     if (argc == 1) { print_value(a[0]); fflush(stdout); }
     Buf b = {0};
+    bool got = false;                               /* whether anything was read, a line break included */
     int c;
-    while ((c = getchar()) != EOF) {                /* at end of input (EOF), an empty string. Always returns a string */
+    while ((c = getchar()) != EOF) {
+        got = true;
         if (c == '\n') break;
         char ch = (char)c;
         buf_add(&b, &ch, 1);
     }
     if (b.len && b.p[b.len - 1] == '\r') b.len--;
-    {                                               /* log: as on screen, the entered text right after the prompt */
+    if (got || argc == 1) {                         /* log: as on screen, the entered text right after the prompt */
         Buf l = {0};
         if (argc == 1) buf_value(&l, a[0], false, 0);
         buf_add(&l, b.p ? b.p : "", b.len);
         log_line(NULL, l.p, l.len, true);
         free(l.p);
     }
-    *out = STR_V(str_new(b.p ? b.p : "", b.len));
+    *out = got ? STR_V(str_new(b.p ? b.p : "", b.len)) : NIL_V;
     free(b.p);
     return true;
 }
@@ -4822,7 +4825,7 @@ static char *read_file(const char *path) {
     return buf;
 }
 
-#define MYNA_VERSION "1.1"
+#define MYNA_VERSION "1.2"
 
 int main(int argc, char **argv) {
     bool dump = false, show_version = false;

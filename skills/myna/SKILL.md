@@ -94,7 +94,7 @@ for item in issues { print(item["file"], item["problem"]) }
 - Maps: literal keys take quotes, `{"name": "Minji"}` and `m["name"]`. An unquoted name is a variable. There is no `m.name`.
 - In a *type*, map keys are bare names: `-> {name: string, age: int}`.
 - Lists and maps change only through methods: `xs.push(v)`, `xs.pop()`, `xs.shift()`, `xs.remove(v)`, `xs.sort()`, `m.push(other_map)`, `m.remove(key)`. `+` does not join lists.
-- Conversions are type names called like functions: `string(29)`, `int("42")`, `number("3.5")`, `string(list, ", ")` to join. Input from `input()` is always a string.
+- Conversions are type names called like functions: `string(29)`, `int("42")`, `number("3.5")`, `string(list, ", ")` to join. Input from `input()` is a string, or `nil` at end of input.
 - Strings use double quotes only; `${expr}` interpolates in strings and prompts. Write a literal `${` as `\$`.
 - No closures, no classes, no imports, no `elif` (write `else if`), no string indexing (use `for ch in s` or `list(s)`).
 - Reserved words (including the type names `int number string bool any list map`) cannot be variable names or map keys.

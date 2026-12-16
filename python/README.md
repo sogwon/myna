@@ -57,7 +57,7 @@ All four functions take the script path and these keyword arguments.
 
 | Argument | Meaning |
 | --- | --- |
-| `input` | Written to standard input. `str` or `bytes` as is; any other value as one line of JSON. Without it, `input()` returns `""` |
+| `input` | Written to standard input. `str` or `bytes` as is; any other value as one line of JSON. Without it, `input()` returns `nil` |
 | `args` | The script's arguments: `args()` |
 | `cwd`, `env` | Working directory and environment. The script path is read from `cwd` |
 | `log` | Log file path. By default nothing is logged |

@@ -1,6 +1,6 @@
 # prints its arguments and the JSON it was given on standard input
 let line = input()
 let req = nil
-if line != "" { req = from_json(line) }
+if line != nil { req = from_json(line) }
 print("before")
 print(to_json({"args": args(), "req": req}))

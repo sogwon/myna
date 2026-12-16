@@ -54,7 +54,7 @@ When the output goes to a program instead of a screen, `myna` writes it out when
 
 | Option | Meaning |
 | --- | --- |
-| `input` | Written to standard input. A string or Buffer as is; any other value as one line of JSON. Without it, `input()` returns `""` |
+| `input` | Written to standard input. A string or Buffer as is; any other value as one line of JSON. Without it, `input()` returns `nil` |
 | `args` | The script's arguments: `args()` |
 | `cwd`, `env` | Working directory and environment. The script path is read from `cwd` |
 | `log` | Log file path. By default nothing is logged |

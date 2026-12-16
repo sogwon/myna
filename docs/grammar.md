@@ -181,7 +181,7 @@ An unknown method name, a wrong number of arguments, and `xs.shift` without pare
 | `type(value)` | The type name as a string |
 | `split(string, separator)` | A list of the pieces of the string |
 | `args()` | The arguments written after the script name at launch (a list of strings) |
-| `input()`, `input(prompt text)` | Read one line while running. Always a string (`""` at end of input) |
+| `input()`, `input(prompt text)` | Read one line while running, as a string without the line break. An empty line is `""`; at end of input, `nil` |
 | `log(value, ...)` | Write one line to the log file only, without printing it to the screen |
 | `sleep(seconds)` | Pause for that long. Fractions are allowed |
 | `await(value, ...)` | Wait for every pending `async ask` among the values, including those inside lists and maps. Returns `nil` |
