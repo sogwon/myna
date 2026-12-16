@@ -40,6 +40,7 @@ cc -O2 -o myna myna.c -lm            # Windows: gcc -O2 -o myna.exe myna.c
 - [Grammar reference](docs/grammar.md): every rule, built-in function, and agent option
 - [Website](https://sogwon.github.io/myna/): the same documents in 30 languages
 - [`examples/`](examples): sample programs. `sample.myn`, `agent_test.myn`, and `async_test.myn` run with the mock agents in `test/`, with nothing to install
+- [`node/`](node): run Myna scripts from Node.js, for example from a web server
 - [`skills/myna`](skills/myna): a Claude Code skill that teaches Claude to write and run Myna and to set up VS Code and the `.myn` file type. Install it with `cp -r skills/myna ~/.claude/skills/`
 
 ## Implementation

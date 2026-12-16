@@ -1,0 +1,5 @@
+# prints one line, waits, then prints another
+print("first")
+sleep(0)
+sleep(1)
+print("second")

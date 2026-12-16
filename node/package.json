@@ -1,0 +1,15 @@
+{
+  "name": "myna-node",
+  "version": "0.1.0",
+  "description": "Run Myna scripts from Node.js: get the result, or read the output line by line as it is printed",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts"],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

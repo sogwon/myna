@@ -1,0 +1,4 @@
+# starts an agent that never answers; args()[0] is where it writes its process id
+agent slow = cli {cmd: "node", args: ["hang.js"]}
+print("started")
+print(ask(slow) /* ${args()[0]} */)

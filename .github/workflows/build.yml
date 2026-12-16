@@ -27,6 +27,8 @@ jobs:
         run: cc -O2 -Wall -Wextra -Werror ${{ matrix.flags }} -o myna myna.c -lm
       - name: Check
         run: sh test/check.sh ./myna
+      - name: Check the Node.js package
+        run: cd node && npm test
       - name: Build without computed goto
         run: cc -O2 -Wall -Wextra -Werror -DMYNA_SWITCH_DISPATCH -o myna-switch myna.c -lm
       - name: Check without computed goto
@@ -73,6 +75,9 @@ jobs:
       - name: Check
         shell: bash
         run: sh test/check.sh ./myna.exe
+      - name: Check the Node.js package
+        shell: bash
+        run: cd node && npm test
       - name: Build with MSVC
         shell: cmd
         run: |

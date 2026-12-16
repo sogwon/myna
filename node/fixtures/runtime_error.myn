@@ -1,0 +1,3 @@
+print("partial")
+let xs = [1]
+xs[5] = 1
