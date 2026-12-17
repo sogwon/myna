@@ -59,6 +59,8 @@ mynah --log run.log script.myn    # choose the log file (default: script.log nex
 
 Every run appends what appeared on screen, plus each agent prompt and answer, to the log file. Read the log to debug agent calls.
 
+To run a script from a Node.js or Python program, such as a web server, use `npm install mynah-node` or `pip install mynah-python` instead of starting `mynah` yourself. The script reads its input with `from_json(input())` and prints its result as JSON on the last line; `run(...).json()` returns it. The package still needs the `mynah` program (on the `PATH` or in `MYNAH_BIN`). Details: section 12 of https://sogwon.github.io/mynah/guide.html.
+
 ## A complete example
 
 ```mynah

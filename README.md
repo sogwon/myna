@@ -40,7 +40,7 @@ cc -O2 -o mynah mynah.c -lm            # Windows: gcc -O2 -o mynah.exe mynah.c
 - [Grammar reference](docs/grammar.md): every rule, built-in function, and agent option
 - [Website](https://sogwon.github.io/mynah/): the same documents in 30 languages
 - [`examples/`](examples): sample programs. `sample.myn`, `agent_test.myn`, and `async_test.myn` run with the mock agents in `test/`, with nothing to install
-- [`node/`](node), [`python/`](python): run Mynah scripts from Node.js or Python, for example from a web server
+- [`node/`](node), [`python/`](python): run Mynah scripts from Node.js or Python, for example from a web server: `npm install mynah-node`, `pip install mynah-python`
 - [`skills/mynah`](skills/mynah): a Claude Code skill that teaches Claude to write and run Mynah and to set up VS Code and the `.myn` file type. Install it with `cp -r skills/mynah ~/.claude/skills/`
 
 ## Implementation
