@@ -1,4 +1,4 @@
-# Myna type annotation example (types are optional)
+# Mynah type annotation example (types are optional)
 # The same notation is used for an agent's result type: ask() -> [string] /* ... */  (examples/agent_demo.myn)
 
 let age: int = 29

@@ -1,12 +1,12 @@
 # async ask test: several agents run at the same time. Uses the mock agents, which can answer after a delay
-#   ./myna examples/async_test.myn        (about 4 seconds; one after another it would take about 10)
+#   ./mynah examples/async_test.myn        (about 4 seconds; one after another it would take about 10)
 agent mock = claude {cmd: "test/mock_claude.py"}
 agent coder = codex {cmd: "test/mock_cli.py"}
 
 # start three asks and carry on; await waits for all of them
 let fruits = async ask(mock) -> [string] /* SLEEP 1 A few fruit names */
 let primes = async ask(coder) -> int /* SLEEP 1 How many primes are there? */
-let intro = async ask() /* SLEEP 1 Introduce Myna in one sentence */
+let intro = async ask() /* SLEEP 1 Introduce Mynah in one sentence */
 print("three asks started")
 await(fruits, primes, intro)
 print(len(fruits), primes + 1, intro)          # ordinary values from here on

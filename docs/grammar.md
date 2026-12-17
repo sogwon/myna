@@ -1,6 +1,6 @@
-# Myna grammar
+# Mynah grammar
 
-This is the complete grammar of the Myna language. If you are new, start with the [guide](guide.md). Installation, how to run, and notes on the implementation are in the [README](../README.md).
+This is the complete grammar of the Mynah language. If you are new, start with the [guide](guide.md). Installation, how to run, and notes on the implementation are in the [README](../README.md).
 
 ## 1. Basic rules
 
@@ -37,7 +37,7 @@ Map keys are ordinary expressions. Literal text keys take quotes, and an unquote
 
 ## 4. Variables
 
-```myna
+```mynah
 let x = 1
 let name: string = "Minji"     # the type annotation is optional
 x = 2
@@ -68,7 +68,7 @@ free x                         # free it. free a, b works too
 
 What goes inside square brackets is an ordinary expression. For a list write the index (starting at 0), for a map write the key.
 
-```myna
+```mynah
 m["name"]                      # the text "name" is the key
 xs[0]   xs[-1]                 # numbers as they are
 m[key_var]   xs[i]   xs[i + 1] # the value of a variable or an expression
@@ -82,7 +82,7 @@ m["name"] = "value"            # writing. += and the like work too
 
 ## 7. Flow control
 
-```myna
+```mynah
 if condition { ... } else if condition { ... } else { ... }
 while condition { ... }
 for i in 0..10 { ... }         # a range
@@ -95,7 +95,7 @@ continue
 
 ## 8. Functions
 
-```myna
+```mynah
 fn add(a: int, b: int) -> int {        # type annotations are optional
   return a + b
 }
@@ -222,17 +222,17 @@ Runtime error: ...
 - Each run starts with `# script-file-name` and `(yyyy-mm-dd hh:mm:ss start)` and ends with `(yyyy-mm-dd hh:mm:ss end)`, with blank lines in between. The end line is written even when the run ends with an error.
 - You set the log file with `--log path` at launch. If you do not, it is the script name with `.myn` replaced by `.log` (`a.myn` → `a.log`).
 - The file is not cleared on each run; new output is appended to the end.
-- If the log file cannot be opened, Myna reports it once and keeps running without logging (calling `log()` directly is then a runtime error).
+- If the log file cannot be opened, Mynah reports it once and keeps running without logging (calling `log()` directly is then a runtime error).
 
 ```sh
-./myna --log run.log script.myn arg1 arg2
+./mynah --log run.log script.myn arg1 arg2
 ```
 
 ## 13. Agents
 
 Declare the agents you use with `agent` at the top of the file, and call them with `ask`.
 
-```myna
+```mynah
 agent claude                                      # the first one declared is the default agent
 agent reviewer = claude {model: "sonnet", tools: ["Read"], dir: "."}
 agent coder = codex
@@ -264,7 +264,7 @@ let answer = ask() /* Ask the default agent and receive a string */
 
 ### Async
 
-```myna
+```mynah
 let a = async ask(reviewer) -> [string] /* Review file A */
 let b = async ask(coder) -> int /* Count the tests */
 await(a, b)

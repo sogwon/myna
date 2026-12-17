@@ -1,5 +1,5 @@
-# Myna sample: building a report card
-# Run:  ./myna examples/sample.myn term1
+# Mynah sample: building a report card
+# Run:  ./mynah examples/sample.myn term1
 # To use a real agent, change the declaration below to  agent claude  (for now it is a fake agent for testing)
 agent helper = claude {cmd: "test/mock_claude.py"}
 

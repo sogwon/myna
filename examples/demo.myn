@@ -1,4 +1,4 @@
-# Myna example — no semicolons, blocks use { }, comments start with #
+# Mynah example — no semicolons, blocks use { }, comments start with #
 
 fn fib(n) {
   if n < 2 { return n }
@@ -47,6 +47,6 @@ for n in 0..10000 {
 print("primes below 10000:", count)
 
 # string concatenation (numbers are converted automatically)
-let name = "Myna"
+let name = "Mynah"
 print("Hello, " + name + "! Version " + 0.1)
 print(not false, nil == nil, 3 / 2)

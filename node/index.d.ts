@@ -8,7 +8,7 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv;
   /** Path of the log file. By default nothing is logged */
   log?: string;
-  /** The myna program. Default: the MYNA_BIN environment variable, then `myna` on the PATH */
+  /** The mynah program. Default: the MYNAH_BIN environment variable, then `mynah` on the PATH */
   bin?: string;
   /** Milliseconds before the script and its agents are stopped */
   timeout?: number;
@@ -25,11 +25,11 @@ export interface RunResult {
   json<T = unknown>(): T;
 }
 
-export type MynaErrorKind = 'compile' | 'runtime' | 'file' | 'usage' | 'exit' | 'spawn' | 'timeout' | 'aborted' | 'output';
+export type MynahErrorKind = 'compile' | 'runtime' | 'file' | 'usage' | 'exit' | 'spawn' | 'timeout' | 'aborted' | 'output';
 
-export class MynaError extends Error {
-  name: 'MynaError';
-  kind: MynaErrorKind;
+export class MynahError extends Error {
+  name: 'MynahError';
+  kind: MynahErrorKind;
   script: string;
   exitCode: number | null;
   signal: NodeJS.Signals | null;
@@ -40,5 +40,5 @@ export class MynaError extends Error {
 /** Runs the script to the end */
 export function run(script: string, options?: RunOptions): Promise<RunResult>;
 
-/** Yields each line as myna writes it out. Leaving the loop early stops the script and its agents */
+/** Yields each line as mynah writes it out. Leaving the loop early stops the script and its agents */
 export function stream(script: string, options?: RunOptions): AsyncGenerator<string, void, undefined>;

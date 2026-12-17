@@ -1,8 +1,8 @@
 # Checks that prompts reach an agent program exactly as written, whatever characters they contain,
 # and that several agents can run at once. Needs node. Run from the repository root:
-#   ./myna test/args_test.myn           the program is started directly
-#   ./myna test/args_test.myn batch     Windows: through a batch file (line breaks cannot be passed)
-#   ./myna test/args_test.myn shim      Windows: through a batch file of the kind npm installs
+#   ./mynah test/args_test.myn           the program is started directly
+#   ./mynah test/args_test.myn batch     Windows: through a batch file (line breaks cannot be passed)
+#   ./mynah test/args_test.myn shim      Windows: through a batch file of the kind npm installs
 agent direct = cli {cmd: "node", args: ["test/echo_args.js"]}
 agent batch = cli {cmd: "test/echo_args.cmd"}
 agent shim = cli {cmd: "test/shim/echo"}

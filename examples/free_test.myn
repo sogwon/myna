@@ -1,5 +1,5 @@
 # free: releasing variables explicitly
-#   ./myna examples/free_test.myn
+#   ./mynah examples/free_test.myn
 
 # ---- Global variables ----
 let lines = []

@@ -1,4 +1,4 @@
-# Using AI agents in Myna
+# Using AI agents in Mynah
 # Declare the agents you use at the top of the file. The first one declared is the default agent.
 agent claude
 agent explorer = claude {dir: ".", tools: ["Read", "Grep", "Glob"]}
@@ -6,7 +6,7 @@ agent explorer = claude {dir: ".", tools: ["Read", "Grep", "Glob"]}
 # agent gem = gemini {model: "<model name>"}         # when the Gemini CLI is installed
 
 # 1) Just ask → a string
-print(ask() /* Write a one-line introduction that suits a programming language named Myna */)
+print(ask() /* Write a one-line introduction that suits a programming language named Mynah */)
 
 # 2) Choosing the type to receive
 let review = "Shipping was slow, but the quality is the best"

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the Myna extension for VS Code (macOS, Linux) for the current user.
+# Install the Mynah extension for VS Code (macOS, Linux) for the current user.
 # Usage: sh install-vscode.sh [extensions-folder]     default: ~/.vscode/extensions
 # Restart VS Code afterwards.
 set -e
@@ -8,7 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 source="$here/../vscode"
 target_dir="${1:-$HOME/.vscode/extensions}"
 version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$source/package.json" | head -1)"
-target="$target_dir/sogwon.myna-$version"
+target="$target_dir/sogwon.mynah-$version"
 
 if [ ! -f "$source/package.json" ]; then
   echo "Extension files not found: $source"
@@ -16,7 +16,8 @@ if [ ! -f "$source/package.json" ]; then
 fi
 
 mkdir -p "$target_dir"
-for old in "$target_dir"/sogwon.myna-*; do
+# also the extension from before the rename to Mynah (sogwon.myna-*)
+for old in "$target_dir"/sogwon.mynah-* "$target_dir"/sogwon.myna-*; do
   if [ -e "$old" ] || [ -L "$old" ]; then rm -rf "$old"; fi
 done
 cp -R "$source" "$target"

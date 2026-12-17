@@ -1,11 +1,11 @@
-"""Run Myna scripts from Python. Each script runs as its own `myna` process.
+"""Run Mynah scripts from Python. Each script runs as its own `mynah` process.
 
     run(script, ...)      -> Result               (blocking)
     stream(script, ...)   -> iterator of lines    (blocking)
     arun(script, ...)     -> awaitable Result     (asyncio)
     astream(script, ...)  -> async iterator of lines (asyncio)
 
-A failure raises MynaError. A timeout, leaving a stream early, or cancelling the task stops
+A failure raises MynahError. A timeout, leaving a stream early, or cancelling the task stops
 the script together with the agents it started.
 """
 
@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 
-__all__ = ["run", "stream", "arun", "astream", "Result", "MynaError"]
+__all__ = ["run", "stream", "arun", "astream", "Result", "MynahError"]
 __version__ = "0.1.0"
 
 WINDOWS = sys.platform == "win32"
@@ -30,7 +30,7 @@ _running = set()                    # process ids still running, stopped when Py
 _running_lock = threading.Lock()
 
 
-class MynaError(Exception):
+class MynahError(Exception):
     """kind: compile, runtime, file, usage, exit, spawn, timeout or output"""
 
     def __init__(self, message, *, kind, script, exit_code=None, stdout="", stderr=""):
@@ -54,7 +54,7 @@ class Result:
         for line in reversed(self.lines):
             if line.strip():
                 return json.loads(line)
-        raise MynaError(f"myna script printed nothing: {self.script}", kind="output", script=self.script,
+        raise MynahError(f"mynah script printed nothing: {self.script}", kind="output", script=self.script,
                         stdout=self.stdout, stderr=self.stderr)
 
     def __repr__(self):
@@ -64,7 +64,7 @@ class Result:
 # --- starting and stopping -------------------------------------------------------------------
 
 def _command(script, args, log, bin):
-    program = bin or os.environ.get("MYNA_BIN") or "myna"
+    program = bin or os.environ.get("MYNAH_BIN") or "mynah"
     return [program, "--log", log or os.devnull, os.fspath(script), *map(str, args)]
 
 
@@ -95,7 +95,7 @@ def _stop_tree(pid):
                        stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         return
 
-    # The group is signalled even after myna itself has ended: an agent may still be running in it
+    # The group is signalled even after mynah itself has ended: an agent may still be running in it
     def kill(sig):
         try:
             os.killpg(pid, sig)
@@ -120,15 +120,15 @@ def _failure(script, code, stdout, stderr, stopped):
     """Turns how the process ended into an error, or None when it succeeded"""
     details = {"script": str(script), "exit_code": code, "stdout": stdout, "stderr": stderr}
     if stopped == "timeout":
-        return MynaError(f"myna script timed out: {script}", kind="timeout", **details)
+        return MynahError(f"mynah script timed out: {script}", kind="timeout", **details)
     if code == 0:
         return None
-    message = stderr.strip() or f"myna exited with code {code}"
-    return MynaError(message, kind=EXIT_KINDS.get(code, "exit"), **details)
+    message = stderr.strip() or f"mynah exited with code {code}"
+    return MynahError(message, kind=EXIT_KINDS.get(code, "exit"), **details)
 
 
 def _spawn_error(script, err):
-    return MynaError(f"cannot run myna: {err}", kind="spawn", script=str(script))
+    return MynahError(f"cannot run mynah: {err}", kind="spawn", script=str(script))
 
 
 def _decode(data):
@@ -153,11 +153,11 @@ def _popen(script, input, args, cwd, env, log, bin):
 
 
 def run(script, *, input=None, args=(), cwd=None, env=None, log=None, bin=None, timeout=None):
-    """Runs the script to the end and returns its output. Raises MynaError if it fails.
+    """Runs the script to the end and returns its output. Raises MynahError if it fails.
 
     input: written to standard input; str or bytes as is, any other value as one line of JSON.
     args: the script's arguments, args(). log: log file path; by default nothing is logged.
-    bin: the myna program; by default MYNA_BIN, then myna on the PATH.
+    bin: the mynah program; by default MYNAH_BIN, then mynah on the PATH.
     timeout: seconds before the script and its agents are stopped.
     """
     data = _encode_input(input)
@@ -184,7 +184,7 @@ def run(script, *, input=None, args=(), cwd=None, env=None, log=None, bin=None, 
 
 
 def stream(script, *, input=None, args=(), cwd=None, env=None, log=None, bin=None, timeout=None):
-    """Yields each line the script prints, as soon as myna writes it out. Raises MynaError at the end if it failed.
+    """Yields each line the script prints, as soon as mynah writes it out. Raises MynahError at the end if it failed.
     Leaving the loop early (break, an exception, closing the generator) stops the script and its agents."""
     data = _encode_input(input)
     proc = _popen(script, data, args, cwd, env, log, bin)

@@ -1,5 +1,5 @@
 'use strict';
-// Runs Myna scripts from Node.js. Each script runs as its own `myna` process.
+// Runs Mynah scripts from Node.js. Each script runs as its own `mynah` process.
 //   run(script, options)    -> Promise of { stdout, stderr, lines, json() }
 //   stream(script, options) -> async iterable of output lines, as they are printed
 
@@ -13,20 +13,20 @@ const running = new Set();      // child processes still running, stopped when N
 
 const EXIT_KINDS = { 64: 'usage', 65: 'compile', 70: 'runtime', 74: 'file' };
 
-class MynaError extends Error {
+class MynahError extends Error {
   constructor(message, details) {
     super(message);
-    this.name = 'MynaError';
+    this.name = 'MynahError';
     Object.assign(this, details);
   }
 }
 
-// Starts `myna`. Agents that the script starts are in the same process group (POSIX) or process tree (Windows),
+// Starts `mynah`. Agents that the script starts are in the same process group (POSIX) or process tree (Windows),
 // so stopping it stops them too. `done` never rejects: it resolves with how the process ended.
 function launch(script, options = {}) {
   const { input, args = [], cwd, env, log, bin, timeout, signal } = options;
   const argv = ['--log', typeof log === 'string' ? log : os.devNull, String(script), ...args.map(String)];
-  const child = spawn(bin || process.env.MYNA_BIN || 'myna', argv, {
+  const child = spawn(bin || process.env.MYNAH_BIN || 'mynah', argv, {
     cwd,
     env,
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
@@ -80,7 +80,7 @@ function stopTree(child) {
     }
     return;
   }
-  // The group is signalled even after `myna` itself has ended: an agent may still be running in it
+  // The group is signalled even after `mynah` itself has ended: an agent may still be running in it
   const kill = (sig) => { try { process.kill(-child.pid, sig); } catch { /* the group is gone */ } };
   kill('SIGTERM');
   setTimeout(() => kill('SIGKILL'), STOP_GRACE_MS).unref();
@@ -91,13 +91,13 @@ function failure(script, launched, end, stdout) {
   const why = launched.reason();
   const details = { script: String(script), exitCode: end.code, signal: end.signal, stdout, stderr: end.stderr };
   if (end.spawnError) {
-    return new MynaError(`cannot run myna: ${end.spawnError.message}`, { ...details, kind: 'spawn', cause: end.spawnError });
+    return new MynahError(`cannot run mynah: ${end.spawnError.message}`, { ...details, kind: 'spawn', cause: end.spawnError });
   }
-  if (why === 'timeout') return new MynaError(`myna script timed out: ${script}`, { ...details, kind: 'timeout' });
-  if (why === 'aborted') return new MynaError(`myna script was aborted: ${script}`, { ...details, kind: 'aborted' });
+  if (why === 'timeout') return new MynahError(`mynah script timed out: ${script}`, { ...details, kind: 'timeout' });
+  if (why === 'aborted') return new MynahError(`mynah script was aborted: ${script}`, { ...details, kind: 'aborted' });
   if (end.code === 0) return null;
-  const message = end.stderr.trim() || `myna exited with ${end.code === null ? `signal ${end.signal}` : `code ${end.code}`}`;
-  return new MynaError(message, { ...details, kind: EXIT_KINDS[end.code] || 'exit' });
+  const message = end.stderr.trim() || `mynah exited with ${end.code === null ? `signal ${end.signal}` : `code ${end.code}`}`;
+  return new MynahError(message, { ...details, kind: EXIT_KINDS[end.code] || 'exit' });
 }
 
 function splitLines(text) {
@@ -106,7 +106,7 @@ function splitLines(text) {
   return lines;
 }
 
-// Runs the script to the end. Resolves with its output, or rejects with a MynaError
+// Runs the script to the end. Resolves with its output, or rejects with a MynahError
 async function run(script, options) {
   const launched = launch(script, options);
   const out = [];
@@ -123,12 +123,12 @@ async function run(script, options) {
     // the last line that is not empty, read as JSON: the usual way for a script to return a value
     json() {
       for (let i = lines.length - 1; i >= 0; i--) if (lines[i].trim() !== '') return JSON.parse(lines[i]);
-      throw new MynaError(`myna script printed nothing: ${script}`, { kind: 'output', stdout, stderr: end.stderr });
+      throw new MynahError(`mynah script printed nothing: ${script}`, { kind: 'output', stdout, stderr: end.stderr });
     },
   };
 }
 
-// Yields each line the script prints, as soon as myna writes it out. Throws a MynaError at the end if the script failed.
+// Yields each line the script prints, as soon as mynah writes it out. Throws a MynahError at the end if the script failed.
 // Leaving the loop early (break, return, an exception) stops the script and its agents.
 async function* stream(script, options) {
   const launched = launch(script, options);
@@ -148,4 +148,4 @@ async function* stream(script, options) {
 
 process.on('exit', () => { for (const child of running) stopTree(child); });
 
-module.exports = { run, stream, MynaError };
+module.exports = { run, stream, MynahError };

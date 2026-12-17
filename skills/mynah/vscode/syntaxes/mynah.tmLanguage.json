@@ -1,0 +1,85 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Mynah",
+  "scopeName": "source.mynah",
+  "comment": "Only what has a color of its own has a scope: reserved words, built-in functions, strings and their escapes, comments, prompts, and ${ }. Names, numbers, operators and brackets share one color, given to source.mynah. The colors themselves are set in package.json",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#prompt" },
+    { "include": "#string" },
+    { "include": "#keywords" },
+    { "include": "#constants" },
+    { "include": "#types" },
+    { "include": "#builtins" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.number-sign.mynah",
+      "match": "#.*$"
+    },
+    "prompt": {
+      "comment": "A prompt block: the text sent to an agent, not a comment. package.json gives it its color and tells the editor to treat it as a string",
+      "name": "meta.prompt.mynah",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "beginCaptures": { "0": { "name": "punctuation.definition.prompt.begin.mynah" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.prompt.end.mynah" } },
+      "patterns": [
+        { "match": "\\\\(\\$|\\*/)" },
+        { "include": "#interpolation" }
+      ]
+    },
+    "string": {
+      "name": "string.quoted.double.mynah",
+      "begin": "\"",
+      "end": "\"|$",
+      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.mynah" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.string.end.mynah" } },
+      "patterns": [
+        { "name": "constant.character.escape.mynah", "match": "\\\\." },
+        { "include": "#interpolation" }
+      ]
+    },
+    "interpolation": {
+      "comment": "meta.embedded tells the editor that the inside is code, not string text",
+      "name": "meta.template.expression.mynah",
+      "begin": "\\$\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.mynah" } },
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.mynah" } },
+      "contentName": "meta.embedded.line.mynah",
+      "patterns": [
+        { "include": "#braces" },
+        { "include": "$self" }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#braces" },
+        { "include": "$self" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.mynah", "match": "\\b(if|else|while|for|in|break|continue|return)\\b" },
+        { "name": "keyword.declaration.mynah", "match": "\\b(agent|let|fn|free)\\b" },
+        { "name": "keyword.other.call.mynah", "match": "\\b(ask|async|print)\\b" },
+        { "name": "keyword.operator.wordlike.mynah", "match": "\\b(and|or|not)\\b" }
+      ]
+    },
+    "constants": {
+      "name": "constant.language.mynah",
+      "match": "\\b(true|false|nil)\\b"
+    },
+    "builtins": {
+      "name": "support.function.builtin.mynah",
+      "match": "\\b(len|type|split|args|input|log|sleep|await|to_json|from_json|gc|clock|sqrt|floor)(?=\\s*\\()"
+    },
+    "types": {
+      "name": "support.type.mynah",
+      "match": "\\b(int|number|string|bool|any|list|map)\\b"
+    }
+  }
+}

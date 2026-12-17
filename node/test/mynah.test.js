@@ -1,14 +1,14 @@
 'use strict';
-// Uses the myna program built at the repository root, or the one MYNA_BIN names
+// Uses the mynah program built at the repository root, or the one MYNAH_BIN names
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { run, stream, MynaError } = require('..');
+const { run, stream, MynahError } = require('..');
 
 const fixtures = path.join(__dirname, '..', '..', 'test', 'embed');
-const bin = process.env.MYNA_BIN || path.join(__dirname, '..', '..', process.platform === 'win32' ? 'myna.exe' : 'myna');
+const bin = process.env.MYNAH_BIN || path.join(__dirname, '..', '..', process.platform === 'win32' ? 'mynah.exe' : 'mynah');
 const opts = (more) => ({ bin, cwd: fixtures, ...more });
 
 function alive(pid) {
@@ -22,7 +22,7 @@ async function waitFor(check, ms) {
 
 // Runs hang.myn and returns the process id of the agent it started
 function hangPidFile() {
-  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myna-node-')), 'pid');
+  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mynah-node-')), 'pid');
 }
 async function agentStopped(pidFile) {
   assert.ok(await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8') !== '', 5000), 'the agent did not start');
@@ -43,7 +43,7 @@ test('without input, input() reads the end of input', async () => {
 
 test('a runtime error rejects with the message and the output so far', async () => {
   await assert.rejects(run('runtime_error.myn', opts()), (e) => {
-    assert.ok(e instanceof MynaError);
+    assert.ok(e instanceof MynahError);
     assert.strictEqual(e.kind, 'runtime');
     assert.strictEqual(e.exitCode, 70);
     assert.match(e.message, /Runtime error: cannot assign past the end of a list/);
@@ -53,12 +53,12 @@ test('a runtime error rejects with the message and the output so far', async () 
 });
 
 test('a compile error rejects with kind compile', async () => {
-  await assert.rejects(run('compile_error.myn', opts()), { name: 'MynaError', kind: 'compile', exitCode: 65 });
+  await assert.rejects(run('compile_error.myn', opts()), { name: 'MynahError', kind: 'compile', exitCode: 65 });
 });
 
 test('a missing script and a missing program are errors', async () => {
   await assert.rejects(run('no-such-script.myn', opts()), { kind: 'file', exitCode: 74 });
-  await assert.rejects(run('echo.myn', opts({ bin: 'no-such-myna-program' })), { kind: 'spawn' });
+  await assert.rejects(run('echo.myn', opts({ bin: 'no-such-mynah-program' })), { kind: 'spawn' });
 });
 
 test('stream yields a line before the script ends', async () => {

@@ -1,14 +1,14 @@
-# Myna guide
+# Mynah guide
 
-This is a guide for people using Myna for the first time. Work through it in order from the top.
+This is a guide for people using Mynah for the first time. Work through it in order from the top.
 To look up just the rules quickly, see the [grammar reference](grammar.md).
 
-## 1. What kind of language is Myna
+## 1. What kind of language is Mynah
 
-Myna is a small scripting language where **asking an AI agent takes one line of code**.
+Mynah is a small scripting language where **asking an AI agent takes one line of code**.
 The agent's answer arrives not as prose but as a value such as a number, a list, or a map, ready to use in calculations and conditions.
 
-```myna
+```mynah
 agent claude
 
 let review = "Shipping was slow, but the quality is the best"
@@ -17,30 +17,30 @@ if sentiment == "positive" { print("Good review") }
 ```
 
 Agents are called by running command-line programs installed on your computer (Claude Code, Codex CLI, Gemini CLI, and so on).
-Myna does not handle API keys; each program takes care of its own login.
+Mynah does not handle API keys; each program takes care of its own login.
 
 ## 2. Installing and the first run
 
 All you need is a C compiler.
 
 ```sh
-cc -O2 -o myna myna.c -lm
+cc -O2 -o mynah mynah.c -lm
 ```
 
-On Windows, build with GCC (MinGW) or MSVC: `gcc -O2 -o myna.exe myna.c` or `cl /O2 /std:c11 /utf-8 myna.c`.
+On Windows, build with GCC (MinGW) or MSVC: `gcc -O2 -o mynah.exe mynah.c` or `cl /O2 /std:c11 /utf-8 mynah.c`.
 
-Or download a ready-built program for Linux, macOS, or Windows from the [releases page](https://github.com/sogwon/myna/releases).
+Or download a ready-built program for Linux, macOS, or Windows from the [releases page](https://github.com/sogwon/mynah/releases).
 
 Create a file named `hello.myn`:
 
-```myna
-print("Hello, Myna!")
+```mynah
+print("Hello, Mynah!")
 ```
 
 And run it.
 
 ```sh
-./myna hello.myn
+./mynah hello.myn
 ```
 
 There are three basic rules.
@@ -53,7 +53,7 @@ There are three basic rules.
 
 Variables are made with `let`.
 
-```myna
+```mynah
 let age = 29
 let height = 171.5
 let name = "Minji"
@@ -67,7 +67,7 @@ print(age, height, name, student, nothing)
 
 Arithmetic and comparison look the way you expect.
 
-```myna
+```mynah
 print(7 + 2, 7 - 2, 7 * 2, 7 / 2, 7 % 2)     # 9 5 14 3.5 1
 print(1 < 2, 1 == 1, 1 != 2)                 # true true true
 print(true and false, true or false, not true)
@@ -75,7 +75,7 @@ print(true and false, true or false, not true)
 
 To change the kind of a value, call the type name like a function.
 
-```myna
+```mynah
 print(int("42") + 1)          # 43
 print(number("3.5") * 2)      # 7
 print(string(29) + " years")  # 29 years
@@ -87,7 +87,7 @@ print(number("abc"))          # nil — nil when it cannot be read as a number
 
 Strings are written in double quotes. An expression inside `${ }` puts its value at that spot.
 
-```myna
+```mynah
 let name = "Minji"
 let scores = [90, 85]
 print("name: ${name}, average: ${(scores[0] + scores[1]) / 2}")
@@ -97,7 +97,7 @@ print("line\nbreak", "quotes \"inside\"")
 
 These are the string tools you will use most.
 
-```myna
+```mynah
 let text = "crème,brûlée"
 print(len(text))                     # 12 (number of characters)
 print(split(text, ","))              # ["crème", "brûlée"]
@@ -111,7 +111,7 @@ print(list("éü"))                    # ["é", "ü"]
 
 A list holds values in order. Indexes count from 0.
 
-```myna
+```mynah
 let fruits = ["apple", "pear", "fig"]
 print(fruits[0], fruits[-1])   # apple fig  (-1 is the first from the end)
 print(fruits[9])               # nil — a slot that does not exist is nil
@@ -121,7 +121,7 @@ print(len(fruits), "pear" in fruits)
 
 To change a list, use methods of the form `list.name(...)`.
 
-```myna
+```mynah
 let queue = [3, 1, 2]
 queue.push(5)              # append to the end                [3, 1, 2, 5]
 queue.push([7, 1])         # append the elements of a list    [3, 1, 2, 5, 7, 1]
@@ -138,7 +138,7 @@ Every method, with what it returns, is listed in the [grammar reference](grammar
 
 A map holds keys paired with values. Literal text keys take quotes.
 
-```myna
+```mynah
 let person = {"name": "Minji", "age": 29}
 print(person["name"])          # Minji
 print(person["address"])       # nil — a missing key is nil
@@ -149,7 +149,7 @@ print("age" in person, len(person))
 
 **An unquoted name is a variable.** You can keep a key in a variable and use it.
 
-```myna
+```mynah
 let subject = "math"
 let grades = {"Korean": 90, subject: 85}   # the value of the variable 'subject', "math", is the key
 print(grades[subject], grades["math"])     # 85 85
@@ -157,7 +157,7 @@ print(grades[subject], grades["math"])     # 85 85
 
 Map methods have the same names as list methods.
 
-```myna
+```mynah
 let settings = {"color": "blue", "size": 10}
 settings.push({"size": 20, "bold": true})  # merge maps. For equal keys, the later value wins
 settings.remove("bold")                    # remove by key
@@ -174,7 +174,7 @@ print(list(scores))            # the list of keys
 
 ## 7. Conditions and loops
 
-```myna
+```mynah
 let score = 82
 if score >= 90 {
   print("excellent")
@@ -187,7 +187,7 @@ if score >= 90 {
 
 `for` goes over a range, a list, a map, or a string.
 
-```myna
+```mynah
 for i in 0..3 { print(i) }                    # 0 1 2
 
 let fruits = ["apple", "pear"]
@@ -200,7 +200,7 @@ for key in values { print(key, values[key]) } # a map goes over its keys
 
 `while` repeats as long as the condition is true. `break` leaves the loop and `continue` moves on to the next round.
 
-```myna
+```mynah
 let n = 0
 while true {
   n += 1
@@ -212,7 +212,7 @@ while true {
 
 ## 8. Functions and types
 
-```myna
+```mynah
 fn add(a, b) {
   return a + b
 }
@@ -221,7 +221,7 @@ print(add(1, 2))
 
 If you write types on the parameters and the result, they are checked at run time. Places you do not annotate are not checked.
 
-```myna
+```mynah
 fn average(points: [number]) -> number {
   let sum = 0
   for p in points { sum += p }
@@ -241,7 +241,7 @@ The other type notations are listed in the [grammar reference](grammar.md).
 
 Declare the agents you use **at the top of the file**. The first one declared is the default agent.
 
-```myna
+```mynah
 agent claude                                             # Claude Code
 agent reviewer = claude {model: "sonnet", tools: ["Read", "Grep"], dir: "."}
 agent coder = codex                                      # Codex CLI
@@ -253,7 +253,7 @@ agent mine = cli {cmd: "my-agent", args: ["--quiet"]}    # any other program
 
 Call in the form `ask(name) -> type /* prompt */`.
 
-```myna
+```mynah
 agent claude
 
 let answer = ask() /* Why the sea is blue, in one sentence */    # received as a string
@@ -273,7 +273,7 @@ for item in schedule { print(item["time"], item["place"]) }
 
 Wrapping a call in a function makes it handy to use.
 
-```myna
+```mynah
 agent claude
 
 fn summarize(text: string) -> [string] {
@@ -289,7 +289,7 @@ fn summarize(text: string) -> [string] {
 
 One agent call can take a while. If you write `async` in front of `ask`, the agent starts and your script moves on to the next line without waiting. Start several, then wait for all of them with `await`.
 
-```myna
+```mynah
 agent claude
 
 let pros = async ask() -> [string] /* Three advantages of remote work */
@@ -299,10 +299,10 @@ print(len(pros), len(cons))      # from here on they are ordinary lists
 ```
 
 - What `async ask` gives you is a value that has not arrived yet. You can keep it in a variable, put it in a list, or pass it to your own function, and none of that waits.
-- The moment you actually use it (compute with it, print it, test it in an `if`), Myna waits for the answer first. So forgetting `await` does not give a wrong result; `await` is for waiting for several in one place.
+- The moment you actually use it (compute with it, print it, test it in an `if`), Mynah waits for the answer first. So forgetting `await` does not give a wrong result; `await` is for waiting for several in one place.
 - `await` also looks inside lists and maps. For a loop, collect the pending values and await the list:
 
-```myna
+```mynah
 let summaries = []
 for topic in ["lists", "maps", "strings"] {
   summaries.push(async ask() /* Explain ${topic} in one sentence */)
@@ -317,24 +317,24 @@ for s in summaries { print(s) }
 
 The repository includes mock agents. Use them to try out the flow without a real agent.
 
-```myna
+```mynah
 agent mock = claude {cmd: "test/mock_claude.py"}
 print(ask() -> int /* any number */)
 ```
 
 ## 10. Input, arguments, and logging
 
-```myna
-let argv = args()                    # ./myna file.myn a 3  →  ["a", "3"]
+```mynah
+let argv = args()                    # ./mynah file.myn a 3  →  ["a", "3"]
 let name = input("Name: ")           # read one line as a string
 let age = int(input("Age: "))        # convert it to use it as a number
 log("received", name, age)           # write to the log file only, not to the screen
 sleep(0.5)                           # pause for 0.5 seconds
 ```
 
-When the input runs out, `input()` returns `nil`. To read text piped in (`cat notes.txt | ./myna count.myn`), read until then:
+When the input runs out, `input()` returns `nil`. To read text piped in (`cat notes.txt | ./mynah count.myn`), read until then:
 
-```myna
+```mynah
 let count = 0
 let line = input()
 while line != nil {                  # an empty line is "", so it does not stop the loop
@@ -351,7 +351,7 @@ The log file is created next to the script under the same name (`a.myn` → `a.l
 
 When you are done with a large value, you can remove the variable with `free`.
 
-```myna
+```mynah
 let lines = []
 for i in 0..1000 { lines.push("line ${i}") }
 let count = len(lines)
@@ -364,17 +364,17 @@ Even without `free`, variables made inside a block disappear when the block ends
 
 ## 12. Running scripts from Node.js or Python
 
-To use a Myna script from a program, for example a web server, use the Node.js or Python package in the repository.
-Each script runs as its own `myna` process. The package passes it input, collects its output, turns failures into errors, and stops the script together with the agents it started.
+To use a Mynah script from a program, for example a web server, use the Node.js or Python package in the repository.
+Each script runs as its own `mynah` process. The package passes it input, collects its output, turns failures into errors, and stops the script together with the agents it started.
 
 ```sh
-npm install /path/to/myna/node       # Node.js 18 or later
-pip install /path/to/myna/python     # Python 3.8 or later
+npm install /path/to/mynah/node       # Node.js 18 or later
+pip install /path/to/mynah/python     # Python 3.8 or later
 ```
 
 The script reads its input with `from_json(input())` and prints its result as JSON on the last line.
 
-```myna
+```mynah
 agent claude
 
 let req = from_json(input())
@@ -382,13 +382,13 @@ print(to_json(ask(claude) -> {"summary": string, "tags": [string]} /* Summarize:
 ```
 
 ```js
-const { run } = require('myna-node');
+const { run } = require('mynah-node');
 const { summary, tags } = (await run('summarize.myn', { input: { text } })).json();
 ```
 
 ```python
-import myna
-summary = myna.run("summarize.myn", input={"text": text}).json()["summary"]
+import mynah
+summary = mynah.run("summarize.myn", input={"text": text}).json()["summary"]
 ```
 
 `stream` hands over each line as soon as it is printed, and a `timeout` stops a script that runs too long.

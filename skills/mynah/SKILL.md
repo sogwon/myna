@@ -1,29 +1,29 @@
 ---
-name: myna
-description: Write, run, and debug programs in Myna (.myn files), a small scripting language where AI-agent calls (`ask`) are part of the syntax, and set up a computer for it (install the interpreter, VS Code syntax highlighting, opening .myn files with an editor). Use when the user asks for a Myna script, mentions a .myn file or the `myna` command, wants a script that calls Claude Code, Codex CLI, or Gemini CLI and uses the answers as typed values, or asks to set up their editor or file type for Myna.
+name: mynah
+description: Write, run, and debug programs in Mynah (.myn files), a small scripting language where AI-agent calls (`ask`) are part of the syntax, and set up a computer for it (install the interpreter, VS Code syntax highlighting, opening .myn files with an editor). Use when the user asks for a Mynah script, mentions a .myn file or the `mynah` command, wants a script that calls Claude Code, Codex CLI, or Gemini CLI and uses the answers as typed values, or asks to set up their editor or file type for Mynah.
 ---
 
-# Myna
+# Mynah
 
-Myna is a small interpreted language. A script declares agents at the top and calls them with `ask`; the answer comes back as a typed value (number, string, list, map), not as prose.
+Mynah is a small interpreted language. A script declares agents at the top and calls them with `ask`; the answer comes back as a typed value (number, string, list, map), not as prose.
 
-Myna is not Python or JavaScript. Do not guess its syntax: before writing more than a few lines, read the grammar reference.
+Mynah is not Python or JavaScript. Do not guess its syntax: before writing more than a few lines, read the grammar reference.
 
-- In a checkout of the Myna repository: `docs/grammar.md` (rules) and `docs/guide.md` (tutorial)
-- Otherwise fetch: `https://raw.githubusercontent.com/sogwon/myna/main/docs/grammar.md`
+- In a checkout of the Mynah repository: `docs/grammar.md` (rules) and `docs/guide.md` (tutorial)
+- Otherwise fetch: `https://raw.githubusercontent.com/sogwon/mynah/main/docs/grammar.md`
 
 ## Setup
 
-Check that the interpreter exists with `myna --version`. If it does not:
+Check that the interpreter exists with `mynah --version`. If it does not:
 
 ```sh
-git clone https://github.com/sogwon/myna && cd myna
-cc -O2 -o myna myna.c -lm        # needs only a C compiler
+git clone https://github.com/sogwon/mynah && cd mynah
+cc -O2 -o mynah mynah.c -lm        # needs only a C compiler
 ```
 
-On Windows build with `gcc -O2 -o myna.exe myna.c` (MinGW) or `cl /O2 /std:c11 /utf-8 myna.c` (MSVC).
+On Windows build with `gcc -O2 -o mynah.exe mynah.c` (MinGW) or `cl /O2 /std:c11 /utf-8 mynah.c` (MSVC).
 
-Then run it as `./myna` from that folder, or tell the user how to put it on their PATH. Do not install it system-wide without asking.
+Then run it as `./mynah` from that folder, or tell the user how to put it on their PATH. Do not install it system-wide without asking.
 
 ## Editor and file type
 
@@ -36,32 +36,32 @@ Do these only when the user asks for editor setup, and say what you are about to
 | macOS, Linux | `sh scripts/install-vscode.sh` |
 | Windows | `powershell -ExecutionPolicy Bypass -File scripts\install-vscode.ps1` |
 
-It gives `.myn` files the language "Myna": highlighting, `#` comment toggling, bracket closing, two-space indentation. For an editor that keeps its extensions elsewhere (VSCodium, Cursor), pass that folder as the argument.
+It gives `.myn` files the language "Mynah": highlighting, `#` comment toggling, bracket closing, two-space indentation. For an editor that keeps its extensions elsewhere (VSCodium, Cursor), pass that folder as the argument.
 
 **Opening .myn files by double-click.** The scripts next to this file make an app the default for `.myn`, for the current user. Each takes the app as an optional argument (default: Visual Studio Code) and prints what opens `.myn` afterwards. Pick the one for the user's system:
 
 | System | Command | What it changes |
 |---|---|---|
 | macOS | `swift scripts/open-myn-with.swift ["/Applications/App.app"]` | The default app, as Finder's Get Info > Open with > Change All does |
-| Linux | `sh scripts/open-myn-with.sh [app.desktop]` | Adds the type `text/x-myna` for `*.myn` under `~/.local/share/mime`, then sets its default app with `xdg-mime` |
-| Windows | `powershell -ExecutionPolicy Bypass -File scripts\open-myn-with.ps1 ["C:\path\app.exe"]` | Registry keys under `HKCU\Software\Classes` (`.myn` and `Myna.Script`) |
+| Linux | `sh scripts/open-myn-with.sh [app.desktop]` | Adds the type `text/x-mynah` for `*.myn` under `~/.local/share/mime`, then sets its default app with `xdg-mime` |
+| Windows | `powershell -ExecutionPolicy Bypass -File scripts\open-myn-with.ps1 ["C:\path\app.exe"]` | Registry keys under `HKCU\Software\Classes` (`.myn` and `Mynah.Script`) |
 
 On Windows, an app the user already chose through "Open with > Always" wins over this setting; the script says so when that is the case.
 
-GitHub does not know Myna, so `.myn` files are not highlighted there.
+GitHub does not know Mynah, so `.myn` files are not highlighted there.
 
 ## Running
 
 ```sh
-myna script.myn arg1 arg2        # arguments after the script name reach args()
-myna --log run.log script.myn    # choose the log file (default: script.log next to the script)
+mynah script.myn arg1 arg2        # arguments after the script name reach args()
+mynah --log run.log script.myn    # choose the log file (default: script.log next to the script)
 ```
 
 Every run appends what appeared on screen, plus each agent prompt and answer, to the log file. Read the log to debug agent calls.
 
 ## A complete example
 
-```myna
+```mynah
 agent claude                                  # declared first, so it is the default agent
 agent reviewer = claude {model: "sonnet", tools: ["Read", "Grep"], dir: "."}
 
@@ -102,7 +102,7 @@ for item in issues { print(item["file"], item["problem"]) }
 
 ## Several agents at once
 
-```myna
+```mynah
 let a = async ask() -> [string] /* Three advantages of remote work */
 let b = async ask() -> [string] /* Three disadvantages of remote work */
 await(a, b)                       # both run at the same time; wait here for both
@@ -116,4 +116,4 @@ Use `async` for agents that read or think. Agents that edit files in the same fo
 1. Write the script, then run it. A compile error names the line; fix and rerun.
 2. An `ask` runs a real agent and can take a while and use the user's quota. While developing the surrounding logic, test with the mock agent if the repository is available: `agent mock = claude {cmd: "test/mock_claude.py"}`. Say so when a result came from a mock.
 3. When an answer does not match `-> type`, the run stops with an error. Make the prompt more specific instead of loosening the type.
-4. Agents run as command-line programs under the user's own login (Claude Code, Codex CLI, Gemini CLI). Myna does not use API keys; never add one.
+4. Agents run as command-line programs under the user's own login (Claude Code, Codex CLI, Gemini CLI). Mynah does not use API keys; never add one.

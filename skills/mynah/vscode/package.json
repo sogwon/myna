@@ -1,0 +1,89 @@
+{
+  "name": "mynah",
+  "displayName": "Mynah",
+  "description": "Syntax highlighting and editor settings for Mynah (.myn) files",
+  "version": "1.0.0",
+  "publisher": "sogwon",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/sogwon/mynah" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "mynah",
+        "aliases": ["Mynah", "mynah"],
+        "extensions": [".myn"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mynah",
+        "scopeName": "source.mynah",
+        "path": "./syntaxes/mynah.tmLanguage.json",
+        "tokenTypes": { "meta.prompt.mynah": "string" }
+      }
+    ],
+    "configurationDefaults": {
+      "[mynah]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": false,
+        "editor.bracketPairColorization.enabled": false
+      },
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          { "name": "Mynah: other code (names, numbers, operators, brackets)", "scope": "source.mynah", "settings": { "foreground": "#9CC7F0" } },
+          {
+            "name": "Mynah: reserved words and built-in functions",
+            "scope": [
+              "keyword.control.mynah",
+              "keyword.declaration.mynah",
+              "keyword.other.call.mynah",
+              "keyword.operator.wordlike.mynah",
+              "constant.language.mynah",
+              "support.type.mynah",
+              "support.function.builtin.mynah"
+            ],
+            "settings": { "foreground": "#F2B705" }
+          },
+          {
+            "name": "Mynah: ${ } and the code between the marks",
+            "scope": ["punctuation.section.embedded.begin.mynah", "punctuation.section.embedded.end.mynah", "meta.embedded.line.mynah"],
+            "settings": { "foreground": "#D4A5F5" }
+          },
+          { "name": "Mynah: strings", "scope": "string.quoted.double.mynah", "settings": { "foreground": "#C9E0A5" } },
+          { "name": "Mynah: escapes in strings", "scope": "constant.character.escape.mynah", "settings": { "foreground": "#D4A5F5" } },
+          { "name": "Mynah: comments", "scope": "comment.line.number-sign.mynah", "settings": { "foreground": "#9C9888" } },
+          { "name": "Mynah: prompt text", "scope": "meta.prompt.mynah", "settings": { "foreground": "#9C9888" } }
+        ],
+        "[*Light*]": {
+          "textMateRules": [
+            { "name": "Mynah: other code (names, numbers, operators, brackets)", "scope": "source.mynah", "settings": { "foreground": "#1D5C96" } },
+            {
+              "name": "Mynah: reserved words and built-in functions",
+              "scope": [
+                "keyword.control.mynah",
+                "keyword.declaration.mynah",
+                "keyword.other.call.mynah",
+                "keyword.operator.wordlike.mynah",
+                "constant.language.mynah",
+                "support.type.mynah",
+                "support.function.builtin.mynah"
+              ],
+              "settings": { "foreground": "#C2570A" }
+            },
+            {
+              "name": "Mynah: ${ } and the code between the marks",
+              "scope": ["punctuation.section.embedded.begin.mynah", "punctuation.section.embedded.end.mynah", "meta.embedded.line.mynah"],
+              "settings": { "foreground": "#8B3FB8" }
+            },
+            { "name": "Mynah: strings", "scope": "string.quoted.double.mynah", "settings": { "foreground": "#567722" } },
+            { "name": "Mynah: escapes in strings", "scope": "constant.character.escape.mynah", "settings": { "foreground": "#8B3FB8" } }
+          ]
+        }
+      }
+    }
+  }
+}

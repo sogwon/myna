@@ -16,7 +16,7 @@ if (-not $App) {
 if (-not (Test-Path $App)) { Write-Output "App not found: $App"; exit 1 }
 
 $classes = "HKCU:\Software\Classes"
-$type = "Myna.Script"
+$type = "Mynah.Script"
 $command = '"' + $App + '" "%1"'
 
 New-Item -Path "$classes\.myn" -Force | Out-Null
@@ -25,13 +25,13 @@ Set-ItemProperty -Path "$classes\.myn" -Name "Content Type" -Value "text/plain"
 Set-ItemProperty -Path "$classes\.myn" -Name "PerceivedType" -Value "text"
 
 New-Item -Path "$classes\$type" -Force | Out-Null
-Set-ItemProperty -Path "$classes\$type" -Name "(default)" -Value "Myna script"
+Set-ItemProperty -Path "$classes\$type" -Name "(default)" -Value "Mynah script"
 New-Item -Path "$classes\$type\shell\open\command" -Force | Out-Null
 Set-ItemProperty -Path "$classes\$type\shell\open\command" -Name "(default)" -Value $command
 
 # Tell Explorer that file associations changed.
 $signature = '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);'
-$shell = Add-Type -MemberDefinition $signature -Name "MynaShell" -Namespace "Win32" -PassThru
+$shell = Add-Type -MemberDefinition $signature -Name "MynahShell" -Namespace "Win32" -PassThru
 $shell::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 
 $now = (Get-ItemProperty -Path "$classes\$type\shell\open\command")."(default)"

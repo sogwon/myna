@@ -1,5 +1,5 @@
 # input test: prints each line it reads in brackets until input() returns nil
-#   printf 'a\n\nb' | ./myna test/input_test.myn
+#   printf 'a\n\nb' | ./mynah test/input_test.myn
 let n = 0
 let line = input()
 while line != nil {

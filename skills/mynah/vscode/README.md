@@ -1,4 +1,4 @@
-# Myna for VS Code
+# Mynah for VS Code
 
 Syntax highlighting and editor settings for `.myn` files.
 
@@ -15,8 +15,8 @@ Syntax highlighting and editor settings for `.myn` files.
 Run the install script, then restart VS Code.
 
 ```sh
-sh skills/myna/scripts/install-vscode.sh                                              # macOS, Linux
-powershell -ExecutionPolicy Bypass -File skills\myna\scripts\install-vscode.ps1       # Windows
+sh skills/mynah/scripts/install-vscode.sh                                              # macOS, Linux
+powershell -ExecutionPolicy Bypass -File skills\mynah\scripts\install-vscode.ps1       # Windows
 ```
 
 It copies this folder into the VS Code extensions folder (`~/.vscode/extensions`).

@@ -1,13 +1,13 @@
 /*
- * Myna 1.2 — a small, fast bytecode-interpreted language (C implementation)
+ * Mynah 1.3 — a small, fast bytecode-interpreted language (C implementation)
  * Copyright (c) 2026 Sogwon Choé. MIT License (see the LICENSE file)
  *
- * Build:  cc -O2 -o myna myna.c -lm
- * Run:    ./myna file.myn
- *        ./myna --version              show the version
- *        ./myna -d file.myn            show the compiled bytecode
- *        ./myna --gc-stress file.myn   run the GC on every object creation (for GC testing)
- *        ./myna --manual-gc file.myn   never run the GC automatically, only when gc() is called
+ * Build:  cc -O2 -o mynah mynah.c -lm
+ * Run:    ./mynah file.myn
+ *        ./mynah --version              show the version
+ *        ./mynah -d file.myn            show the compiled bytecode
+ *        ./mynah --gc-stress file.myn   run the GC on every object creation (for GC testing)
+ *        ./mynah --manual-gc file.myn   never run the GC automatically, only when gc() is called
  *
  * Overall flow:
  *   source code → [lexer] → tokens → [compiler (Pratt parser)] → bytecode → [VM]
@@ -83,9 +83,9 @@ typedef int FileH;
 #define NO_FILE (-1)
 #endif
 
-/* computed goto needs GCC or Clang. Define MYNA_SWITCH_DISPATCH to build the portable switch loop anyway */
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(MYNA_SWITCH_DISPATCH)
-#define MYNA_COMPUTED_GOTO 1
+/* computed goto needs GCC or Clang. Define MYNAH_SWITCH_DISPATCH to build the portable switch loop anyway */
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(MYNAH_SWITCH_DISPATCH)
+#define MYNAH_COMPUTED_GOTO 1
 #endif
 
 /* ============================================================
@@ -688,7 +688,7 @@ static void buf_json_str(Buf *b, const char *s, int n) {
     buf_add(b, "\"", 1);
 }
 
-/* Myna value → JSON text. Returns an error message on failure, NULL on success */
+/* Mynah value → JSON text. Returns an error message on failure, NULL on success */
 static const char *buf_json(Buf *b, Value v, int depth) {
     char tmp[64];
     if (depth > 64) return "the value is nested too deeply or contains itself";
@@ -741,7 +741,7 @@ static const char *buf_json(Buf *b, Value v, int depth) {
     }
 }
 
-/* JSON text → Myna value.
+/* JSON text → Mynah value.
  * Lists/maps/keys under construction are kept on tmp_roots to protect them from the GC. */
 typedef struct { const char *p, *end; const char *err; } JP;
 
@@ -915,7 +915,7 @@ static bool json_decode(const char *s, int n, Value *out, const char **err) {
 /* ============================================================
  * 2.6 Types (shared by variable annotations, run-time checks, and agent result formats)
  *
- * Types are represented as Myna values:
+ * Types are represented as Mynah values:
  *   "int" "number" "string" "bool" "any" "list" "map" "fn"   basic types (strings)
  *   "a|b|c"           choices (a string)
  *   [T]               list of T (a one-element list)
@@ -2850,7 +2850,7 @@ static bool run(Fn *script) {
                          if (TOP(0).t != V_NUM) ERR("comparison requires numbers"); \
                          bool r = sp[-1].as.n op k; sp--; if (!r) ip += d; } while (0)
 
-#ifdef MYNA_COMPUTED_GOTO
+#ifdef MYNAH_COMPUTED_GOTO
     /* computed goto: each instruction jumps straight through the dispatch table (good for CPU branch prediction) */
 #define X(o, f) &&L_##o,
     static void *dispatch[] = { OPCODES(X) };
@@ -3246,7 +3246,7 @@ static bool run(Fn *script) {
         NEXT();
     }
 
-#ifndef MYNA_COMPUTED_GOTO
+#ifndef MYNAH_COMPUTED_GOTO
         }
     }
 #endif
@@ -3633,7 +3633,7 @@ static bool n_input(int argc, Value *a, Value *out) {
 }
 
 /* args(): returns the arguments given after the script name at launch as a list of strings.
- *   ./myna script.myn a b 3   →   args() == ["a", "b", "3"] */
+ *   ./mynah script.myn a b 3   →   args() == ["a", "b", "3"] */
 static int script_argc;
 static char **script_argv;
 static bool n_args(int argc, Value *a, Value *out) {
@@ -3771,7 +3771,7 @@ static void read_all(FileH fd, Buf *b) {
 static void fd_close(FileH fd) { close(fd); }
 
 static FileH temp_fd(void) {
-    char path[] = "/tmp/myna-XXXXXX";
+    char path[] = "/tmp/mynah-XXXXXX";
     int fd = mkstemp(path);
     if (fd < 0) return NO_FILE;
     unlink(path);
@@ -4248,9 +4248,9 @@ static int proc_stop(ProcId pid) {
     return proc_finish(pid);
 }
 
-/* Called once when the interpreter starts. The console is switched to UTF-8, which is what Myna prints
+/* Called once when the interpreter starts. The console is switched to UTF-8, which is what Mynah prints
  * (the code page it had is put back on exit). Script arguments arrive in the system code page and are
- * converted to UTF-8, the encoding of every Myna string. The script path itself is left alone: the C
+ * converted to UTF-8, the encoding of every Mynah string. The script path itself is left alone: the C
  * library opens files by their code-page name. */
 static UINT console_cp;
 static void console_restore(void) { if (console_cp) SetConsoleOutputCP(console_cp); }
@@ -4825,7 +4825,7 @@ static char *read_file(const char *path) {
     return buf;
 }
 
-#define MYNA_VERSION "1.2"
+#define MYNAH_VERSION "1.3"
 
 int main(int argc, char **argv) {
     bool dump = false, show_version = false;
@@ -4846,8 +4846,8 @@ int main(int argc, char **argv) {
             break;
         }
     }
-    if (show_version) { printf("Myna " MYNA_VERSION "\n"); return 0; }
-    if (!path) { fprintf(stderr, "usage: myna [--version] [-d] [--gc-stress] [--manual-gc] [--log logfile] file.myn [args...]\n"); return 64; }
+    if (show_version) { printf("Mynah " MYNAH_VERSION "\n"); return 0; }
+    if (!path) { fprintf(stderr, "usage: mynah [--version] [-d] [--gc-stress] [--manual-gc] [--log logfile] file.myn [args...]\n"); return 64; }
     platform_start(script_argc, script_argv);
     log_script = path;                              /* the file name without its folder */
     for (const char *c = path; *c; c++) if (*c == '/' || *c == '\\') log_script = c + 1;

@@ -9,7 +9,7 @@ guard FileManager.default.fileExists(atPath: appPath) else {
 }
 
 // The setting is made through a sample file, because .myn has no registered type of its own.
-let sample = FileManager.default.temporaryDirectory.appendingPathComponent("myna-sample-\(getpid()).myn")
+let sample = FileManager.default.temporaryDirectory.appendingPathComponent("mynah-sample-\(getpid()).myn")
 try? "print(\"hello\")\n".write(to: sample, atomically: true, encoding: .utf8)
 defer { try? FileManager.default.removeItem(at: sample) }
 

@@ -24,22 +24,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build
-        run: cc -O2 -Wall -Wextra -Werror ${{ matrix.flags }} -o myna myna.c -lm
+        run: cc -O2 -Wall -Wextra -Werror ${{ matrix.flags }} -o mynah mynah.c -lm
       - name: Check
-        run: sh test/check.sh ./myna
+        run: sh test/check.sh ./mynah
       - name: Check the Node.js package
         run: cd node && npm test
       - name: Check the Python package
         run: cd python && python3 -m unittest discover -s tests
       - name: Build without computed goto
-        run: cc -O2 -Wall -Wextra -Werror -DMYNA_SWITCH_DISPATCH -o myna-switch myna.c -lm
+        run: cc -O2 -Wall -Wextra -Werror -DMYNAH_SWITCH_DISPATCH -o mynah-switch mynah.c -lm
       - name: Check without computed goto
-        run: sh test/check.sh ./myna-switch
+        run: sh test/check.sh ./mynah-switch
       - name: Check the VS Code install script
         run: |
-          sh skills/myna/scripts/install-vscode.sh "$RUNNER_TEMP/ext"
-          sh skills/myna/scripts/install-vscode.sh "$RUNNER_TEMP/ext"
-          test -f "$RUNNER_TEMP"/ext/sogwon.myna-*/package.json
+          sh skills/mynah/scripts/install-vscode.sh "$RUNNER_TEMP/ext"
+          sh skills/mynah/scripts/install-vscode.sh "$RUNNER_TEMP/ext"
+          test -f "$RUNNER_TEMP"/ext/sogwon.mynah-*/package.json
           test "$(ls "$RUNNER_TEMP/ext" | wc -l)" -eq 1
       - name: Check the file type script (Linux)
         if: runner.os == 'Linux'
@@ -48,22 +48,22 @@ jobs:
             sudo apt-get update -q && sudo apt-get install -y -q xdg-utils shared-mime-info
           fi
           mkdir -p "$HOME/.local/share/applications"
-          printf '[Desktop Entry]\nType=Application\nName=Test editor\nExec=true %%f\nMimeType=text/plain;\n' > "$HOME/.local/share/applications/myna-test.desktop"
-          sh skills/myna/scripts/open-myn-with.sh myna-test.desktop
-          grep -x 'text/x-myna=myna-test.desktop' "$HOME/.config/mimeapps.list"
+          printf '[Desktop Entry]\nType=Application\nName=Test editor\nExec=true %%f\nMimeType=text/plain;\n' > "$HOME/.local/share/applications/mynah-test.desktop"
+          sh skills/mynah/scripts/open-myn-with.sh mynah-test.desktop
+          grep -x 'text/x-mynah=mynah-test.desktop' "$HOME/.config/mimeapps.list"
           grep -q '\*\.myn' "$HOME/.local/share/mime/globs"
-          ! sh skills/myna/scripts/open-myn-with.sh no-such-app.desktop
+          ! sh skills/mynah/scripts/open-myn-with.sh no-such-app.desktop
       - name: Check the file type script (macOS)
         if: runner.os == 'macOS'
         run: |
-          swift skills/myna/scripts/open-myn-with.swift /System/Applications/TextEdit.app
-          ! swift skills/myna/scripts/open-myn-with.swift /Applications/NoSuchApp.app
+          swift skills/mynah/scripts/open-myn-with.swift /System/Applications/TextEdit.app
+          ! swift skills/mynah/scripts/open-myn-with.swift /Applications/NoSuchApp.app
       - name: Package
-        run: tar -czf myna-${{ matrix.name }}.tar.gz myna LICENSE
+        run: tar -czf mynah-${{ matrix.name }}.tar.gz mynah LICENSE
       - uses: actions/upload-artifact@v7
         with:
-          name: myna-${{ matrix.name }}
-          path: myna-${{ matrix.name }}.tar.gz
+          name: mynah-${{ matrix.name }}
+          path: mynah-${{ matrix.name }}.tar.gz
           if-no-files-found: error
 
   windows:
@@ -73,10 +73,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build with GCC (MinGW)
         shell: bash
-        run: gcc -O2 -Wall -Wextra -Werror -static -o myna.exe myna.c
+        run: gcc -O2 -Wall -Wextra -Werror -static -o mynah.exe mynah.c
       - name: Check
         shell: bash
-        run: sh test/check.sh ./myna.exe
+        run: sh test/check.sh ./mynah.exe
       - name: Check the Node.js package
         shell: bash
         run: cd node && npm test
@@ -87,44 +87,44 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          cl /nologo /O2 /W3 /std:c11 /utf-8 /Fe:myna-msvc.exe myna.c
+          cl /nologo /O2 /W3 /std:c11 /utf-8 /Fe:mynah-msvc.exe mynah.c
       - name: Check the MSVC build
         shell: bash
-        run: sh test/check.sh ./myna-msvc.exe
+        run: sh test/check.sh ./mynah-msvc.exe
       - name: Check the VS Code install script
         shell: powershell
         run: |
           $ext = Join-Path $env:RUNNER_TEMP "ext"
-          powershell -ExecutionPolicy Bypass -File skills\myna\scripts\install-vscode.ps1 $ext
+          powershell -ExecutionPolicy Bypass -File skills\mynah\scripts\install-vscode.ps1 $ext
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          powershell -ExecutionPolicy Bypass -File skills\myna\scripts\install-vscode.ps1 $ext
+          powershell -ExecutionPolicy Bypass -File skills\mynah\scripts\install-vscode.ps1 $ext
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          $found = @(Get-ChildItem $ext -Filter "sogwon.myna-*")
+          $found = @(Get-ChildItem $ext -Filter "sogwon.mynah-*")
           if ($found.Count -ne 1) { Write-Output "expected one copy, found $($found.Count)"; exit 1 }
           if (-not (Test-Path (Join-Path $found[0].FullName "package.json"))) { Write-Output "package.json is missing"; exit 1 }
-          if (-not (Test-Path (Join-Path $found[0].FullName "syntaxes\myna.tmLanguage.json"))) { Write-Output "the grammar is missing"; exit 1 }
+          if (-not (Test-Path (Join-Path $found[0].FullName "syntaxes\mynah.tmLanguage.json"))) { Write-Output "the grammar is missing"; exit 1 }
       - name: Check the file type script
         shell: powershell
         run: |
-          powershell -ExecutionPolicy Bypass -File skills\myna\scripts\open-myn-with.ps1 "$env:WINDIR\notepad.exe"
+          powershell -ExecutionPolicy Bypass -File skills\mynah\scripts\open-myn-with.ps1 "$env:WINDIR\notepad.exe"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $type = (Get-ItemProperty "HKCU:\Software\Classes\.myn")."(default)"
-          $command = (Get-ItemProperty "HKCU:\Software\Classes\Myna.Script\shell\open\command")."(default)"
+          $command = (Get-ItemProperty "HKCU:\Software\Classes\Mynah.Script\shell\open\command")."(default)"
           Write-Output "type: $type"
           Write-Output "command: $command"
-          if ($type -ne "Myna.Script") { exit 1 }
+          if ($type -ne "Mynah.Script") { exit 1 }
           if ($command -notlike '*notepad.exe" "%1"') { exit 1 }
           cmd /c "assoc .myn"
-          powershell -ExecutionPolicy Bypass -File skills\myna\scripts\open-myn-with.ps1 "C:\no\such\app.exe"
+          powershell -ExecutionPolicy Bypass -File skills\mynah\scripts\open-myn-with.ps1 "C:\no\such\app.exe"
           if ($LASTEXITCODE -eq 0) { Write-Output "a missing app must be an error"; exit 1 }
           exit 0
       - name: Package
         shell: bash
-        run: 7z a myna-windows-x64.zip myna.exe LICENSE
+        run: 7z a mynah-windows-x64.zip mynah.exe LICENSE
       - uses: actions/upload-artifact@v7
         with:
-          name: myna-windows-x64
-          path: myna-windows-x64.zip
+          name: mynah-windows-x64
+          path: mynah-windows-x64.zip
           if-no-files-found: error
 
   release:
@@ -146,5 +146,5 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           ls -l dist
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Myna ${TAG#v}" --generate-notes
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Mynah ${TAG#v}" --generate-notes
           gh release upload "$TAG" dist/* --clobber
