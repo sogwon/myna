@@ -9,6 +9,18 @@ description = "Run Mynah scripts from Python: get the result, or read the output
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.8"
+authors = [{ name = "Sogwon Choé" }]
+keywords = ["mynah", "ai", "agent", "claude", "codex", "gemini", "script"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://sogwon.github.io/mynah/"
+Repository = "https://github.com/sogwon/mynah"
+Issues = "https://github.com/sogwon/mynah/issues"
 
 [tool.setuptools]
 packages = ["mynah"]

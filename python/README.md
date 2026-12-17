@@ -1,11 +1,11 @@
 # mynah-python
 
-Run [Mynah](../README.md) scripts from Python, for example from a web server. It works like the [Node.js package](../node/README.md): each script runs as its own `mynah` process, and this package passes it input, collects its output, turns failures into errors, and stops the script together with the agents it started.
+Run [Mynah](https://github.com/sogwon/mynah) scripts from Python, for example from a web server. It works like the [Node.js package](https://github.com/sogwon/mynah/blob/main/node/README.md): each script runs as its own `mynah` process, and this package passes it input, collects its output, turns failures into errors, and stops the script together with the agents it started.
 
 It has no dependencies. It needs Python 3.8 or later and the `mynah` program: on the `PATH`, in the `MYNAH_BIN` environment variable, or given with `bin=`.
 
 ```sh
-pip install /path/to/mynah/python
+pip install mynah-python
 ```
 
 ## Getting the result
@@ -68,9 +68,9 @@ All four functions take the script path and these keyword arguments.
 
 ## Errors
 
-Failures raise `mynah.MynahError` with `kind`, `exit_code`, `stdout`, and `stderr`. The `kind` values are those of the [Node.js package](../node/README.md#errors), except `aborted`: cancelling an asyncio task raises `CancelledError` as usual.
+Failures raise `mynah.MynahError` with `kind`, `exit_code`, `stdout`, and `stderr`. The `kind` values are those of the [Node.js package](https://github.com/sogwon/mynah/blob/main/node/README.md#errors), except `aborted`: cancelling an asyncio task raises `CancelledError` as usual.
 
-For running scripts safely, see the [Node.js package](../node/README.md#running-scripts-safely).
+For running scripts safely, see the [Node.js package](https://github.com/sogwon/mynah/blob/main/node/README.md#running-scripts-safely).
 
 ## Tests
 

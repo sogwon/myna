@@ -1,11 +1,11 @@
 # mynah-node
 
-Run [Mynah](../README.md) scripts from Node.js, for example from a web server. Each script runs as its own `mynah` process; this package passes it input, collects its output, turns failures into errors, and stops the script together with the agents it started.
+Run [Mynah](https://github.com/sogwon/mynah) scripts from Node.js, for example from a web server. Each script runs as its own `mynah` process; this package passes it input, collects its output, turns failures into errors, and stops the script together with the agents it started.
 
 It has no dependencies. It needs Node.js 18 or later and the `mynah` program: on the `PATH`, in the `MYNAH_BIN` environment variable, or given with the `bin` option.
 
 ```sh
-npm install /path/to/mynah/node
+npm install mynah-node
 ```
 
 ## Getting the result
