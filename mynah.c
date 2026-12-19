@@ -634,7 +634,9 @@ static FILE *log_fopen(const char *path, bool given) {
 #ifdef O_CLOEXEC
     flags |= O_CLOEXEC;                         /* agents started later must not inherit it */
 #endif
+#ifdef O_NOFOLLOW
     if (!given) flags |= O_NOFOLLOW;
+#endif
     int fd = open(path, flags, 0600);
     if (fd < 0) return NULL;
     FILE *f = fdopen(fd, "a");
@@ -1390,9 +1392,24 @@ static TType keyword(const char *s, int n) {
 
 static bool is_reserved_word(const char *s, int n) { return keyword(s, n) != T_IDENT; }
 
+static bool lex_string_body(void);
+
+/* The lexer and the parser are recursive, so nesting (brackets, blocks, types, strings inside ${expr})
+ * is limited to keep them within the C stack */
+#define NEST_MAX 256
+static int lex_nest;                            /* strings inside ${expr} being read */
+static bool lex_too_deep;
+
 /* Reads from just after the opening quote to the closing quote.
  * The inside of ${expr} is code, so quotes in there do not close the string: "name: ${m["name"]}" */
 static bool lex_string_rest(void) {
+    if (lex_nest >= NEST_MAX) { lex_too_deep = true; return false; }
+    lex_nest++;
+    bool ok = lex_string_body();
+    lex_nest--;
+    return ok;
+}
+static bool lex_string_body(void) {
     while (peek() != '"') {
         if (at_end()) return false;
         if (peek() == '\n') L.line++;
@@ -1463,7 +1480,8 @@ static Token lex(void) {
         if (lmatch('{')) return make(T_INTERP);
         return err_tok("'$' can only be used in the form ${expr}");
     case '"':
-        if (!lex_string_rest()) return err_tok("unterminated string");
+        if (!lex_string_rest())
+            return err_tok(lex_too_deep ? "strings are nested too deeply inside ${expr} (up to 256 levels)" : "unterminated string");
         return make(T_STRING);
     }
     return err_tok("unknown character");
@@ -1497,8 +1515,9 @@ typedef struct Compiler {
 } Compiler;
 static Compiler *C;
 
+static bool nest_failed;                        /* after a nesting error, the rest of the file is skipped and not reported */
 static void error_at(Token *t, const char *msg) {
-    if (P.panic) return;
+    if (P.panic || nest_failed) return;
     P.panic = P.had_error = true;
     char where[160] = "";
     if (t->type == T_EOF) snprintf(where, sizeof where, " at end of file");
@@ -1508,9 +1527,22 @@ static void error_at(Token *t, const char *msg) {
     if (n >= (int)sizeof line) n = (int)sizeof line - 1;
     fprintf(stderr, "%s\n", line);
     log_line(NULL, line, n, true);
+    if (lex_too_deep) nest_failed = true;      /* the rest of that string would only bring more errors */
 }
 static void error(const char *m) { error_at(&P.prev, m); }
 static void error_cur(const char *m) { error_at(&P.cur, m); }
+
+static int nest_depth;                          /* parser nesting; limited to NEST_MAX */
+static bool nest_enter(void) {
+    if (nest_depth >= NEST_MAX) {
+        error_cur("nested too deeply (up to 256 levels of brackets, blocks, and types)");
+        nest_failed = true;
+        return false;
+    }
+    nest_depth++;
+    return true;
+}
+static void nest_leave(void) { nest_depth--; }
 
 static void advance(void) {
     P.prev = P.cur;
@@ -1666,7 +1698,14 @@ static int resolve_local(Token *name) {
 
 /* ---------- Type annotations ----------
  * int number string bool any list map fn,  [T],  {key: T},  ["a", "b"] (one of these),  T?   */
+static Value parse_type_inner(void);
 static Value parse_type(void) {
+    if (!nest_enter()) return STR_V(str_new("any", 3));
+    Value t = parse_type_inner();
+    nest_leave();
+    return t;
+}
+static Value parse_type_inner(void) {
     Value t;
     if (match(T_LBRACKET)) {
         if (check(T_STRING)) {
@@ -2327,7 +2366,13 @@ static Rule rules[] = {
 };
 static Rule *rule(TType t) { return &rules[t]; }
 
+static void parse_prec_inner(Prec p);
 static void parse_prec(Prec p) {
+    if (!nest_enter()) return;
+    parse_prec_inner(p);
+    nest_leave();
+}
+static void parse_prec_inner(Prec p) {
     advance();
     ParseFn prefix = rule(P.prev.type)->prefix;
     if (!prefix) { error("expected an expression"); return; }
@@ -2701,7 +2746,16 @@ static void synchronize(void) {
     }
 }
 
+static void declaration_inner(void);
 static void declaration(void) {
+    if (!nest_enter()) {                        /* skip the rest, so that the caller's loop ends */
+        while (!check(T_EOF)) advance();
+        return;
+    }
+    declaration_inner();
+    nest_leave();
+}
+static void declaration_inner(void) {
     if (check(T_AGENT) && agent_is_decl()) {
         advance();
         agent_decl();
@@ -4904,6 +4958,14 @@ int main(int argc, char **argv) {
             log_path = argv[++i];
             log_path_given = true;
         }
+        else if (strcmp(argv[i], "--") == 0) {     /* the end of the options: the next argument is the script, even if it starts with '-' */
+            if (i + 1 < argc) {
+                path = argv[i + 1];
+                script_argc = argc - i - 2;
+                script_argv = argv + i + 2;
+            }
+            break;
+        }
         else {                                      /* everything after the script name is a script argument: args() */
             path = argv[i];
             script_argc = argc - i - 1;
@@ -4912,7 +4974,7 @@ int main(int argc, char **argv) {
         }
     }
     if (show_version) { printf("Mynah " MYNAH_VERSION "\n"); return 0; }
-    if (!path) { fprintf(stderr, "usage: mynah [--version] [-d] [--gc-stress] [--manual-gc] [--log logfile] file.myn [args...]\n"); return 64; }
+    if (!path) { fprintf(stderr, "usage: mynah [--version] [-d] [--gc-stress] [--manual-gc] [--log logfile] [--] file.myn [args...]\n"); return 64; }
     platform_start(script_argc, script_argv);
     log_script = path;                              /* the file name without its folder */
     for (const char *c = path; *c; c++) if (*c == '/' || *c == '\\') log_script = c + 1;

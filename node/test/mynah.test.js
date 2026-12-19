@@ -56,6 +56,13 @@ test('a compile error rejects with kind compile', async () => {
   await assert.rejects(run('compile_error.myn', opts()), { name: 'MynahError', kind: 'compile', exitCode: 65 });
 });
 
+test('a script whose name starts with - is not read as an option', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mynah-node-'));
+  fs.writeFileSync(path.join(dir, '-d'), 'print("dash")\n');
+  const r = await run('-d', { bin, cwd: dir });
+  assert.deepStrictEqual(r.lines, ['dash']);
+});
+
 test('a missing script and a missing program are errors', async () => {
   await assert.rejects(run('no-such-script.myn', opts()), { kind: 'file', exitCode: 74 });
   await assert.rejects(run('echo.myn', opts({ bin: 'no-such-mynah-program' })), { kind: 'spawn' });

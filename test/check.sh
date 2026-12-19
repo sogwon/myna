@@ -44,6 +44,48 @@ else
   echo "FAILED  missing program"; sed 's/^/        /' "$tmp/out"; bad=1
 fi
 
+# '--' ends the options: a script whose name starts with '-' runs, and what follows is its arguments
+mkdir -p "$tmp/dash"
+printf 'print("dash", args())\n' > "$tmp/dash/-d"
+case $mynah in /*) abs=$mynah ;; *) abs=$(pwd)/$mynah ;; esac
+(cd "$tmp/dash" && "$abs" --log "$tmp/log" -- -d x --log) > "$tmp/out" 2>&1
+if grep -q 'dash \["x", "--log"\]' "$tmp/out"; then
+  echo "ok      end of options"
+else
+  echo "FAILED  end of options"; sed 's/^/        /' "$tmp/out"; bad=1
+fi
+
+# deep nesting is a compile error, not a crash; nesting within the limit works
+nest() {     # nest <name> <depth> <expected exit code> <text the output must contain>
+  awk -v n="$2" 'BEGIN { s = ""; for (i = 0; i < n; i++) s = s "("; s = s "1"; for (i = 0; i < n; i++) s = s ")"; print "print(" s ")" }' > "$tmp/nest.myn"
+  "$mynah" --log "$tmp/log" "$tmp/nest.myn" > "$tmp/out" 2>&1
+  code=$?
+  if [ $code -eq "$3" ] && grep -q "$4" "$tmp/out"; then
+    echo "ok      $1"
+  else
+    echo "FAILED  $1 (exit code $code)"; head -c 500 "$tmp/out" | sed 's/^/        /'; bad=1
+  fi
+}
+nest "nesting: 200 levels"    200    0  '^1'
+nest "nesting: 100000 levels" 100000 65 'nested too deeply'
+
+# the default log is not opened through a symbolic link (a --log path is)
+case $(uname -s) in
+  MINGW*|MSYS*|CYGWIN*) ;;
+  *)
+    mkdir -p "$tmp/link"
+    printf 'keep\n' > "$tmp/link/target"
+    ln -s "$tmp/link/target" "$tmp/link/s.log"
+    printf 'print("hi")\n' > "$tmp/link/s.myn"
+    "$mynah" "$tmp/link/s.myn" > "$tmp/out" 2>&1
+    if [ "$(cat "$tmp/link/target")" = "keep" ] && grep -q "symbolic link" "$tmp/out"; then
+      echo "ok      log: symbolic link"
+    else
+      echo "FAILED  log: symbolic link"; sed 's/^/        /' "$tmp/out"; bad=1
+    fi
+    ;;
+esac
+
 # input(): an empty line is "", the last line counts without a line break, and the end of input is nil
 input_case() {     # input_case <name> <printf format of the input> <expected output, lines joined with |>
   printf "$2" | "$mynah" --log "$tmp/log" test/input_test.myn > "$tmp/out" 2>&1

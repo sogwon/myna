@@ -8,6 +8,7 @@ This is the complete grammar of the Mynah language. If you are new, start with t
 - A comment runs from `#` to the end of the line.
 - Identifiers can be written in any language, not only in English letters.
 - Calls always take parentheses: `f(x)`, `print(a, b)`, `ask()`.
+- Brackets, blocks, type annotations, and strings inside `${expr}` can be nested up to 256 levels deep; deeper nesting is a compile error.
 
 ## 2. Reserved words
 
@@ -227,6 +228,7 @@ Runtime error: ...
 
 ```sh
 ./mynah --log run.log script.myn arg1 arg2
+./mynah -- -odd-name.myn arg1         # '--' ends the options: the next argument is the script even if it starts with '-'
 ```
 
 ## 13. Agents

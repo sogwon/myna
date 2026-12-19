@@ -25,7 +25,10 @@ class MynahError extends Error {
 // so stopping it stops them too. `done` never rejects: it resolves with how the process ended.
 function launch(script, options = {}) {
   const { input, args = [], cwd, env, log, bin, timeout, signal } = options;
-  const argv = ['--log', typeof log === 'string' ? log : os.devNull, String(script), ...args.map(String)];
+  // a script path that starts with '-' gets './' in front, so mynah does not read it as an option
+  // (this works with every mynah version, unlike '--')
+  const path = String(script).startsWith('-') ? `./${script}` : String(script);
+  const argv = ['--log', typeof log === 'string' ? log : os.devNull, path, ...args.map(String)];
   const child = spawn(bin || process.env.MYNAH_BIN || 'mynah', argv, {
     cwd,
     env,
