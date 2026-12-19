@@ -94,6 +94,12 @@ class RunTest(unittest.TestCase):
             mynah.run("compile_error.myn", **OPTS)
         self.assertEqual((cm.exception.kind, cm.exception.exit_code), ("compile", 65))
 
+    def test_script_name_starting_with_dash(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "-d"), "w") as f:
+                f.write('print("dash")\n')
+            self.assertEqual(mynah.run("-d", bin=BIN, cwd=d).lines, ["dash"])
+
     def test_missing_script_and_program(self):
         with self.assertRaises(mynah.MynahError) as cm:
             mynah.run("no-such-script.myn", **OPTS)

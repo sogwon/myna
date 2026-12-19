@@ -65,7 +65,14 @@ class Result:
 
 def _command(script, args, log, bin):
     program = bin or os.environ.get("MYNAH_BIN") or "mynah"
-    return [program, "--log", log or os.devnull, os.fspath(script), *map(str, args)]
+    # a script path that starts with "-" gets "./" in front, so mynah does not read it as an option
+    # (this works with every mynah version, unlike "--")
+    path = os.fspath(script)
+    if isinstance(path, bytes):
+        path = os.fsdecode(path)
+    if path.startswith("-"):
+        path = "./" + path
+    return [program, "--log", log or os.devnull, path, *map(str, args)]
 
 
 def _encode_input(value):

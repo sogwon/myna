@@ -32,6 +32,7 @@ cc -O2 -o mynah mynah.c -lm            # Windows: gcc -O2 -o mynah.exe mynah.c
 ./mynah --manual-gc examples/demo.myn # do not run the GC automatically, only when gc() is called
 ./mynah script.myn a b 3              # everything after the script name is an argument to the script: args()
 ./mynah --log run.log script.myn      # set the log file (default: script.log)
+./mynah -- -script.myn                # '--' ends the options, for a script whose name starts with '-'
 ```
 
 ## Documentation
