@@ -512,12 +512,21 @@ static void collect(void) {
  * ============================================================ */
 typedef struct { char *p; int len, cap; } Buf;
 
+/* The longest text a Buf or a string can hold. Lengths are ints, so anything near 2 GB would overflow them */
+#define TEXT_MAX (1 << 30)
+
 static void buf_add(Buf *b, const char *s, int n) {
-    if (b->len + n + 1 > b->cap) {
-        int nc = b->cap < 64 ? 64 : b->cap * 2;
-        while (nc < b->len + n + 1) nc *= 2;
+    size_t need = (size_t)b->len + (size_t)n + 1;
+    if (n < 0 || need > (size_t)TEXT_MAX + 1) {
+        fprintf(stderr, "out of memory: text longer than 1 GB\n");
+        exit(70);
+    }
+    if (need > (size_t)b->cap) {
+        size_t nc = b->cap < 64 ? 64 : (size_t)b->cap * 2;
+        while (nc < need) nc *= 2;
+        if (nc > (size_t)TEXT_MAX + 1) nc = (size_t)TEXT_MAX + 1;
         b->p = xrealloc(b->p, nc);
-        b->cap = nc;
+        b->cap = (int)nc;
     }
     memcpy(b->p + b->len, s, n);
     b->len += n;
@@ -595,6 +604,7 @@ static void buf_value(Buf *b, Value v, bool quote, int depth) {
  * The log file is set with --log path; otherwise it is the script name with .myn replaced by .log.
  * The file is opened when the run starts and appended to on every run. If it cannot be opened, this is reported once and logging is turned off */
 static char *log_path;
+static bool log_path_given;                     /* set with --log, rather than the default next to the script */
 static const char *log_script = "";             /* file name of the running script (without the folder) */
 static FILE *log_file;
 static bool log_off;
@@ -611,12 +621,39 @@ static void log_close(void) {                   /* when the program ends (normal
     fclose(log_file);
     log_file = NULL;
 }
+/* Opens the log for appending. A new log is readable by its owner only, since it holds prompts and answers.
+ * The default log, next to the script, is not opened through a symbolic link: in a folder others can write to,
+ * a link planted there would make the run append to a file it points to. A path given with --log is the
+ * user's own choice, so a link there is followed (--log /dev/stderr works). */
+static FILE *log_fopen(const char *path, bool given) {
+#ifdef _WIN32
+    (void)given;
+    return fopen(path, "a");
+#else
+    int flags = O_WRONLY | O_APPEND | O_CREAT;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;                         /* agents started later must not inherit it */
+#endif
+    if (!given) flags |= O_NOFOLLOW;
+    int fd = open(path, flags, 0600);
+    if (fd < 0) return NULL;
+    FILE *f = fdopen(fd, "a");
+    if (!f) close(fd);
+    return f;
+#endif
+}
 static bool log_open(void) {
     if (log_file) return true;
     if (log_off || !log_path) return false;
-    log_file = fopen(log_path, "a");
+    log_file = log_fopen(log_path, log_path_given);
     if (!log_file) {
         log_off = true;
+#ifdef ELOOP
+        if (errno == ELOOP && !log_path_given)
+            fprintf(stderr, "cannot open log file '%s'; logging is disabled: it is a symbolic link "
+                            "(to log there anyway, give the path with --log)\n", log_path);
+        else
+#endif
         fprintf(stderr, "cannot open log file '%s'; logging is disabled: %s\n", log_path, strerror(errno));
         return false;
     }
@@ -646,9 +683,11 @@ static void print_value(Value v) {
     free(b.p);
 }
 
-/* String concatenation (a side that is not a string is converted to text). a and b must be in roots. */
+/* String concatenation (a side that is not a string is converted to text). a and b must be in roots.
+ * Returns NULL if the result would be longer than TEXT_MAX. */
 static Str *concat(Value a, Value b) {
     if (a.t == V_STR && b.t == V_STR) {
+        if ((size_t)a.as.s->len + (size_t)b.as.s->len > (size_t)TEXT_MAX) return NULL;
         Str *s = str_alloc(a.as.s->len + b.as.s->len);
         memcpy(s->chars, a.as.s->chars, a.as.s->len);
         memcpy(s->chars + a.as.s->len, b.as.s->chars, b.as.s->len);
@@ -2947,6 +2986,7 @@ static bool run(Fn *script) {
         else if (a.t == V_STR || b.t == V_STR) {
             SYNC();
             Str *r = concat(a, b);
+            if (!r) ERR("the string would be longer than 1 GB");
             sp--;
             sp[-1] = STR_V(r);
         }
@@ -2998,7 +3038,12 @@ static bool run(Fn *script) {
     CASE(OP_ADD_K) {
         Value k = K[READ16()];
         if (TOP(0).t == V_NUM) sp[-1].as.n += k.as.n;
-        else if (TOP(0).t == V_STR) { SYNC(); Str *r = concat(TOP(0), k); sp[-1] = STR_V(r); }
+        else if (TOP(0).t == V_STR) {
+            SYNC();
+            Str *r = concat(TOP(0), k);
+            if (!r) ERR("the string would be longer than 1 GB");
+            sp[-1] = STR_V(r);
+        }
         else if (TOP(0).t == V_LIST) ERR("'+' cannot be used on lists; to append, use xs.push(value) or xs.push(list)");
         else if (TOP(0).t == V_MAP) ERR("'+' cannot be used on maps; to set a value use m[key] = value, to merge maps use m.push(map)");
         else ERR("'+' can only be used between numbers, or with a string");
@@ -3616,6 +3661,7 @@ static bool n_input(int argc, Value *a, Value *out) {
     while ((c = getchar()) != EOF) {
         got = true;
         if (c == '\n') break;
+        if (b.len >= TEXT_MAX - 1) { free(b.p); return nerr("input(): the line is longer than 1 GB"); }
         char ch = (char)c;
         buf_add(&b, &ch, 1);
     }
@@ -3741,9 +3787,11 @@ static void args_add(Args *a, const char *s) {
  *   proc_wait(pid)               wait for it to end; its exit code
  *   proc_wait_any(pids, n, &c)   wait for any one of several; the index of the one that ended
  *   proc_stop(pid)               stop it; its exit code
- *   spawn_collect(&p, out, err)  read what a finished program wrote, and close its files
+ *   spawn_collect(&p, out, err)  read what a finished program wrote (at most AGENT_OUTPUT_MAX bytes of each),
+ *                                and close its files; false if its output was longer
  */
 typedef struct { ProcId pid; FileH outfd, errfd; } Proc;
+#define AGENT_OUTPUT_MAX (64 << 20)             /* 64 MB */
 
 #ifndef _WIN32
 
@@ -3758,14 +3806,19 @@ static void sleep_seconds(double seconds) {
 static bool path_is_relative(const char *path) { return strchr(path, '/') && path[0] != '/'; }
 static char *path_absolute(const char *path) { return realpath(path, NULL); }
 
-static void read_all(FileH fd, Buf *b) {
+/* Reads the file to its end, at most limit bytes. Returns false if there was more */
+static bool read_all(FileH fd, Buf *b, int limit) {
     char tmp[8192];
     for (;;) {
         ssize_t r = read(fd, tmp, sizeof tmp);
-        if (r > 0) buf_add(b, tmp, (int)r);
+        if (r > 0) {
+            if (r > limit - b->len) { buf_add(b, tmp, limit - b->len); return false; }
+            buf_add(b, tmp, (int)r);
+        }
         else if (r < 0 && errno == EINTR) continue;
         else break;
     }
+    return true;
 }
 
 static void fd_close(FileH fd) { close(fd); }
@@ -3849,14 +3902,15 @@ static int proc_stop(ProcId pid) {
 /* Called once when the interpreter starts, with the script's arguments. Nothing to do here */
 static void platform_start(int argc, char **argv) { (void)argc; (void)argv; }
 
-static void spawn_collect(Proc *p, Buf *out, Buf *errb) {
+static bool spawn_collect(Proc *p, Buf *out, Buf *errb) {
     lseek(p->outfd, 0, SEEK_SET);
-    read_all(p->outfd, out);
+    bool whole = read_all(p->outfd, out, AGENT_OUTPUT_MAX);
     close(p->outfd);
     lseek(p->errfd, 0, SEEK_SET);
-    read_all(p->errfd, errb);
+    read_all(p->errfd, errb, AGENT_OUTPUT_MAX);
     close(p->errfd);
     p->outfd = p->errfd = NO_FILE;
+    return whole;
 }
 
 #else  /* ---------- Windows ---------- */
@@ -3887,10 +3941,15 @@ static char *narrow(const wchar_t *w) {
     return s;
 }
 
-static void read_all(FileH fd, Buf *b) {
+/* Reads the file to its end, at most limit bytes. Returns false if there was more */
+static bool read_all(FileH fd, Buf *b, int limit) {
     char tmp[8192];
     DWORD r = 0;
-    while (ReadFile(fd, tmp, sizeof tmp, &r, NULL) && r > 0) buf_add(b, tmp, (int)r);
+    while (ReadFile(fd, tmp, sizeof tmp, &r, NULL) && r > 0) {
+        if ((int)r > limit - b->len) { buf_add(b, tmp, limit - b->len); return false; }
+        buf_add(b, tmp, (int)r);
+    }
+    return true;
 }
 
 static void fd_close(FileH fd) { CloseHandle(fd); }
@@ -4019,9 +4078,9 @@ static char *shim_target(const char *bat) {
     free(w);
     if (h == INVALID_HANDLE_VALUE) return NULL;
     Buf b = {0};
-    read_all(h, &b);
+    bool whole = read_all(h, &b, 65536);
     CloseHandle(h);
-    if (!b.p || b.len > 65536) { free(b.p); return NULL; }
+    if (!b.p || !whole) { free(b.p); return NULL; }
     text = b.p;
     for (int m = 0; m < 3 && !target; m++) {
         size_t mark_len = strlen(marks[m]);
@@ -4268,14 +4327,15 @@ static void platform_start(int argc, char **argv) {
     }
 }
 
-static void spawn_collect(Proc *p, Buf *out, Buf *errb) {
+static bool spawn_collect(Proc *p, Buf *out, Buf *errb) {
     SetFilePointer(p->outfd, 0, NULL, FILE_BEGIN);
-    read_all(p->outfd, out);
+    bool whole = read_all(p->outfd, out, AGENT_OUTPUT_MAX);
     CloseHandle(p->outfd);
     SetFilePointer(p->errfd, 0, NULL, FILE_BEGIN);
-    read_all(p->errfd, errb);
+    read_all(p->errfd, errb, AGENT_OUTPUT_MAX);
     CloseHandle(p->errfd);
     p->outfd = p->errfd = NO_FILE;
+    return whole;
 }
 
 #endif
@@ -4459,7 +4519,11 @@ static bool agent_finish_cli(const char *exe, Buf *so, Buf *se, int status, Valu
 /* Reads the output of an agent that has exited and turns it into the result value */
 static bool agent_finish(const Agent *ag, const char *exe, Proc *p, int status, Value spec, bool text_mode, Value *out) {
     Buf so = {0}, se = {0};
-    spawn_collect(p, &so, &se);
+    if (!spawn_collect(p, &so, &se)) {
+        free(so.p);
+        free(se.p);
+        return nerr("%.100s wrote more than 64 MB of output", exe);
+    }
     bool ok = ag->kind->claude ? agent_finish_claude(exe, &so, &se, status, spec, text_mode, out)
                                : agent_finish_cli(exe, &so, &se, status, spec, text_mode, out);
     free(so.p);
@@ -4838,6 +4902,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--log") == 0) {
             if (i + 1 >= argc) { fprintf(stderr, "expected a log file path after --log\n"); return 64; }
             log_path = argv[++i];
+            log_path_given = true;
         }
         else {                                      /* everything after the script name is a script argument: args() */
             path = argv[i];

@@ -222,6 +222,7 @@ Runtime error: ...
 - Each run starts with `# script-file-name` and `(yyyy-mm-dd hh:mm:ss start)` and ends with `(yyyy-mm-dd hh:mm:ss end)`, with blank lines in between. The end line is written even when the run ends with an error.
 - You set the log file with `--log path` at launch. If you do not, it is the script name with `.myn` replaced by `.log` (`a.myn` → `a.log`).
 - The file is not cleared on each run; new output is appended to the end.
+- A new log file is readable by its owner only, since it holds prompts and answers. The default log is not opened through a symbolic link (a link planted next to the script could otherwise redirect the output into another file); a path given with `--log` is followed even if it is a link, so `--log /dev/stderr` works.
 - If the log file cannot be opened, Mynah reports it once and keeps running without logging (calling `log()` directly is then a runtime error).
 
 ```sh
